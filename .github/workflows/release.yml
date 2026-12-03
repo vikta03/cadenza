@@ -1,0 +1,70 @@
+name: Release Cross-Platform Binaries
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Linux x86-64 variants (avxvnni, avx2, avx2-nopext, portable)
+        run: |
+          make ARCH=avxvnni     TARGET=cadenza-linux-x64-avxvnni
+          make ARCH=avx2        TARGET=cadenza-linux-x64-avx2-bmi2
+          make ARCH=avx2-nopext TARGET=cadenza-linux-x64-avx2
+          make ARCH=portable    TARGET=cadenza-linux-x64-portable
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-bins
+          path: cadenza-linux-*
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Windows x86-64 variants (avxvnni, avx2-bmi2, avx2, portable)
+        shell: bash
+        run: |
+          g++ -std=c++20 -O3 -DNDEBUG -flto -static -pthread -march=haswell -mavxvnni -mtune=generic standalone/cadenza41.cpp -o cadenza-win-x64-avxvnni.exe
+          g++ -std=c++20 -O3 -DNDEBUG -flto -static -pthread -march=haswell -mtune=generic standalone/cadenza41.cpp -o cadenza-win-x64-avx2-bmi2.exe
+          g++ -std=c++20 -O3 -DNDEBUG -flto -static -pthread -mavx2 -mpopcnt -mtune=generic standalone/cadenza41.cpp -o cadenza-win-x64-avx2.exe
+          g++ -std=c++20 -O3 -DNDEBUG -flto -static -pthread standalone/cadenza41.cpp -o cadenza-win-x64-portable.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-bins
+          path: cadenza-win-*.exe
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build macOS ARM64 binary
+        run: |
+          clang++ -std=c++20 -O3 -DNDEBUG -flto -mcpu=native -pthread standalone/cadenza41.cpp -o cadenza-macos-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-bins
+          path: cadenza-macos-arm64
+
+  publish:
+    needs: [build-linux, build-windows, build-macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums & Release
+        run: |
+          cd dist && sha256sum cadenza-* > SHA256SUMS-binaries.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*

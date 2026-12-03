@@ -1,0 +1,6 @@
+cadenza
+cadenza-verify
+cadenza.exe
+*.o
+*.fgn2
+release-assets/

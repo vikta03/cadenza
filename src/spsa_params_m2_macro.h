@@ -1,0 +1,33 @@
+#define FORGE_TUNE_PARAMS(X) \
+    X(CorrScale, 48, 10, 100) \
+    X(EvalHistMul, 6, 1, 16) \
+    X(RazorBase, 122, 20, 400) \
+    X(RazorQuad, 104, 15, 220) \
+    X(RfpMargin, 65, 20, 150) \
+    X(RfpImp, 27, 0, 100) \
+    X(NmpEvalDiv, 163, 60, 340) \
+    X(NmpSeMul, 11, 0, 30) \
+    X(NmpSeBase, 37, 0, 220) \
+    X(ProbcutMargin, 142, 50, 320) \
+    X(ProbcutImp, 9, 0, 80) \
+    X(LmrQuietBase, 87, 20, 160) \
+    X(LmrQuietDiv, 260, 110, 400) \
+    X(LmrNoisyBase, 23, 0, 120) \
+    X(LmrNoisyDiv, 335, 140, 600) \
+    X(LmrTtPv, 1142, 0, 2048) \
+    X(LmrNotImp, 771, 0, 2048) \
+    X(LmrCutQuiet, 1572, 0, 2560) \
+    X(LmrCutNoisy, 1254, 0, 2048) \
+    X(LmrTtCap, 950, 0, 2048) \
+    X(LmrCutoff, 808, 0, 2560) \
+    X(LmrHistDiv, 10631, 4000, 25000) \
+    X(CapFutBase, 64, 0, 220) \
+    X(CapFutMul, 40, 10, 160) \
+    X(SeeNoisyMul, 93, 30, 240) \
+    X(HistPruneMul, 2667, 800, 9000) \
+    X(FutBase, 34, 0, 200) \
+    X(FutMul, 43, 10, 160) \
+    X(SeeQuietMul, 20, 8, 80) \
+    X(SeBetaMul, 35, 8, 80) \
+    X(SeDoubleMargin, 36, 4, 150) \
+    X(AspDelta, 11, 4, 40)

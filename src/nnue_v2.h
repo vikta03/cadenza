@@ -228,6 +228,25 @@ struct Weights {
             return false;
         }
         f.seekg(0);
+        return load_fgn2_stream(f, static_cast<size_t>(fileSize), error);
+    }
+
+    bool load_fgn2_memory(const uint8_t* data, size_t size, std::string& error) {
+        if (!data || size < 36) {
+            error = "embedded model buffer too small";
+            return false;
+        }
+        struct MemBuf : std::streambuf {
+            MemBuf(const uint8_t* p, size_t n) {
+                char* cp = const_cast<char*>(reinterpret_cast<const char*>(p));
+                setg(cp, cp, cp + n);
+            }
+        } mbuf(data, size);
+        std::istream f(&mbuf);
+        return load_fgn2_stream(f, size, error);
+    }
+
+    bool load_fgn2_stream(std::istream& f, size_t fileSize, std::string& error) {
         uint8_t magic[8];
         if (!f.read(reinterpret_cast<char*>(magic), 8)) {
             error = "failed to read model magic";
@@ -261,9 +280,9 @@ struct Weights {
                 return false;
             }
             const size_t expectedSize = 36 + deep_byte_size(ver);
-            if (fileSize != std::streamoff(expectedSize)) {
+            if (fileSize != expectedSize) {
                 error = "unexpected FGN3 file size (expected " + std::to_string(expectedSize)
-                      + ", got " + std::to_string(static_cast<long long>(fileSize)) + ")";
+                      + ", got " + std::to_string(fileSize) + ")";
                 return false;
             }
             if (!f.read(reinterpret_cast<char*>(ftWeight.data()),
@@ -308,9 +327,9 @@ struct Weights {
             return false;
         }
         const size_t expectedSize = 32 + byte_size(ver);
-        if (fileSize != std::streamoff(expectedSize)) {
+        if (fileSize != expectedSize) {
             error = "unexpected FGN2 file size (expected " + std::to_string(expectedSize)
-                  + ", got " + std::to_string(static_cast<long long>(fileSize)) + ")";
+                  + ", got " + std::to_string(fileSize) + ")";
             return false;
         }
         if (!f.read(reinterpret_cast<char*>(ftWeight.data()),
@@ -1427,6 +1446,8 @@ using ActiveWeights            = Weights<ACTIVE_L1, ACTIVE_PAIRWISE>;
 using ActiveStack              = AccumStack<ACTIVE_L1, ACTIVE_PAIRWISE>;
 
 bool                 load_model(const std::string& path, std::string& error);
+bool                 has_embedded();
+bool                 load_embedded(std::string& error);
 bool                 loaded();
 const std::string&   model_path();
 const ActiveWeights& weights();

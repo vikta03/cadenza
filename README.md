@@ -1,21 +1,30 @@
-# Cadenza 4.1
+<p align="center">
+  <img src="logo.png" alt="Cadenza Logo" width="128" height="128">
+</p>
 
-A self-trained NNUE UCI chess engine written in C++20, featuring **Lazy SMP multi-threading (`Threads 1..256`)**, a **1280-wide pairwise quantized NNUE (32 king buckets, 16 output buckets)** with Finny-table incremental refresh, **6-table correction history**, and **full Chess960 (`UCI_Chess960`)** support.
+# Cadenza 4.2
 
-> **Author:** Remmy Victor  
-> **License:** GPL-3.0-or-later  
-> **Weights (`cadenza40.fgn2`, 60 MB):** Distributed in [GitHub Releases](https://github.com/vikta03/cadenza/releases) — place next to the binary (auto-discovered) or pass via `--model` / UCI `EvalFile`.
+An original C++20 NNUE UCI chess engine evolving from the **FORGE / Boring** codebase — featuring **embedded zero-config NNUE weights**, **Lazy SMP multi-threading (`Threads 1..256`)**, **Syzygy tablebase probing (`SyzygyPath` via Fathom)**, and **full Chess960 (`UCI_Chess960`)** support.
+
+- **Author:** Sserwanja Remmy Victor (Uganda 🇺🇬)
+- **License:** GPL-3.0-or-later *(vendored Fathom Syzygy probing retains its MIT notice)*
+- **Releases (zero-config embedded Windows `.exe` & Linux binaries):** [GitHub Releases](https://github.com/vikta03/cadenza/releases)
 
 ---
 
-## Architecture Highlights
+## Originality & Lineage
 
-- **NNUE (`FGN2` pairwise quantized):** `1280` L1 hidden units, `32` king buckets, `16` output buckets, AVX-VNNI / AVX2 / portable scalar kernels, Finny-table king-bucket cache, trained end-to-end on curated Lc0 + Stockfish/self-play + Syzygy-oracle datasets (`champ_v4_cos2`).
-- **Lazy SMP Multi-Threading (`4.1`):**
-  - Lock-free, C++20 `std::atomic_ref` **XOR-verified 32-byte cluster TT** (eliminates torn reads and skips dirty cache-line writes on matching-generation read hits).
-  - Persistent `alignas(64)` per-thread worker pools (warm histories & correction history across moves), Stockfish-style `SkipSize`/`SkipPhase` depth diversity, aspiration jitter, and **best-thread voting**.
-  - **Bit-identical `Threads=1` determinism** (`bench 10` = `232,815` nodes, identical to single-thread `Cadenza 4.0`).
-- **Search & Time Management:** S1A ProbCut/aspiration fixes, M2 SPSA-tuned search parameters, 6-table `S1B_V2` correction history (pawn, minor, major, W/B non-pawn, 2-ply continuation, prev-move), `CADENZA_V2_TM` + `C4_TM_SAFE` negative-clock protection, `Ponder`, `MultiPV`, `Contempt`, `UCI_Chess960`.
+- Original C++20 chess engine evolving from the author's **FORGE / Boring** codebase (`GPL-3.0-or-later`).
+- Original **`FGN2`** single-layer pairwise quantized NNUE architecture (`1280` L1 hidden units, `32` king buckets, `16` output buckets, AVX-VNNI / AVX2 / scalar kernels, Finny-table incremental refresh) trained from scratch by the author on curated **Lc0 + Stockfish/self-play + Syzygy-oracle** data.
+- **Zero-config releases:** Release binaries embed `cadenza40.fgn2` directly in read-only memory (`EvalFile` defaults to `<embedded>`) — no external files required, while still supporting runtime `--model` or UCI `EvalFile` overrides.
+
+---
+
+## Engine Highlights
+
+- **Lazy SMP (`Threads 1..256`):** Lock-free C++20 `std::atomic_ref` **XOR-verified 32-byte cluster TT** (zero torn reads, zero dirty cache-line writes on matching-generation read hits), persistent `alignas(64)` per-thread workers, Stockfish-style depth diversity, and best-thread voting. **Bit-identical `Threads=1` determinism** (`bench 10` = `232,815` nodes).
+- **Syzygy Tablebases (Fathom):** Thread-safe root DTZ/WDL + interior WDL probing (`SyzygyPath`, `SyzygyProbeDepth`, `SyzygyProbeLimit`, `Syzygy50MoveRule`).
+- **Search & Time Management:** S1A ProbCut/aspiration fixes, M2 SPSA-tuned search parameters, 6-table `S1B_V2` correction history, `CADENZA_V2_TM` + `C4_TM_SAFE` negative-clock protection, `Ponder`, `MultiPV`, `Contempt`, `UCI_Chess960`.
 
 ---
 
@@ -30,49 +39,27 @@ All matches run with `book_sprt.epd` (color-reversed opening pairs), `0` forfeit
 | **Cadenza 4.0 (`1T`) vs Stockfish 18 (`UCI_Elo=3190`)** | `4+0.04` | 40 | `+35 =1 −4` | `88.75%` | **`+358.8`** (`[+241, +636]`) | Above Stockfish's `UCI_LimitStrength` ceiling |
 | **Cadenza 4.0 (`1T`) vs Tensegrity 4.0 (HCE, `1T`)** | `4+0.04` | 100 | `+90 =10 −0` | `95.00%` | **`+511.5`** (`[+424, +636]`) | Shared search backbone; isolates NNUE vs HCE |
 
-> *Note:* Against native AVX2 Stockfish 19 (`−182 Elo` on a balanced opening book), single-thread `Cadenza 4.0/4.1` sits in the approximate **Stockfish 14–15** strength neighborhood. These are controlled local measurements, not official CCRL/TCEC ratings.
+> *Note:* Against native AVX2 Stockfish 19 (`−182 Elo` on a balanced opening book), single-thread `Cadenza 4.x` sits in the approximate **Stockfish 14–15** neighborhood (`~3400–3500` CCRL 1CPU ballpark). These are controlled local measurements, not official rating-list figures.
 
 ---
 
 ## Build & Run
 
-### Standard build (`Makefile`)
 ```bash
-# Native CPU (auto-detects AVX2/VNNI/BMI2)
-make ARCH=native
+# Build with embedded weights (download cadenza40.fgn2 from Releases first)
+make ARCH=native EMBED_NET=cadenza40.fgn2
 
-# Explicit x86-64 targets
-make ARCH=avxvnni      # Intel 12th+ gen / Zen 4+
-make ARCH=avx2         # Haswell+ with BMI2 PEXT
-make ARCH=avx2-nopext  # AMD Zen 1/2 (fast AVX2 without slow PEXT)
-make ARCH=portable     # Universal x86-64 / ARM64
+# Or build with external weights auto-discovery
+make ARCH=native      # or avxvnni / avx2 / avx2-nopext / portable
 
 # Assertion-enabled verification build
-make verify
-```
+make verify EMBED_NET=cadenza40.fgn2
 
-### Single-file standalone build
-```bash
-g++ -std=c++20 -O3 -DNDEBUG -flto -march=native -pthread standalone/cadenza41.cpp -o cadenza
-```
-
-### Usage
-Place `cadenza40.fgn2` next to the binary (or inside `models/cadenza40.fgn2`), or pass `--model`:
-```bash
+# Verification & benchmarks
 ./cadenza selftest
 ./cadenza bench 10          # 232,815 nodes (1T deterministic)
 ./cadenza bench 12 4        # 4-thread Lazy SMP benchmark
-./cadenza --model /path/to/cadenza40.fgn2
 ```
 
 ### UCI Options
-- `Hash` (`1..32768` MB, default `64`)
-- `Threads` (`1..256`, default `1`)
-- `Move Overhead` (`0..5000` ms, default `30`)
-- `MultiPV` (`1..256`, default `1`)
-- `Ponder` (`true`/`false`, default `false`)
-- `AdaptiveTime` (`true`/`false`, default `true`)
-- `Contempt` (`-100..100`, default `0`)
-- `UCI_Chess960` (`true`/`false`, default `false`)
-- `EvalFile` / `NetPath` (path to `.fgn2` weights file)
-- `Clear Hash` (button)
+`Hash` (`1..32768`), `Threads` (`1..256`), `Move Overhead` (`0..5000`), `MultiPV` (`1..256`), `Ponder`, `AdaptiveTime`, `Contempt` (`-100..100`), `UCI_Chess960`, `SyzygyPath`, `SyzygyProbeDepth` (`1..100`), `SyzygyProbeLimit` (`0..7`), `Syzygy50MoveRule`, `EvalFile` / `NetPath` (default `<embedded>`), `Clear Hash`.

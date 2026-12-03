@@ -193,16 +193,23 @@ int main(int argc, char* argv[]) {
         std::string model;
 
         if (argc > 1 && (std::string(argv[1]) == "--help" || std::string(argv[1]) == "--version")) {
-            std::cout << "Cadenza 4.1 (NNUE-1280PW 32KB Lazy SMP UCI chess engine)\n"
+            std::cout << "Cadenza 4.2 (Embedded NNUE-1280PW 32KB + Lazy SMP + Syzygy UCI chess engine)\n"
+                      << "Author: Sserwanja Remmy Victor (Uganda)\n"
                       << "Usage: cadenza [--model MODEL.fgn2] [selftest|bench [DEPTH [THREADS]]|perft DEPTH [FEN]]\n";
             return 0;
         }
 
+        std::string err;
         if (argc > 1 && (std::string(argv[1]) == "--model" || std::string(argv[1]) == "--net")) {
             if (argc < 3)
                 throw std::runtime_error("--model requires a file path");
             model  = argv[2];
             argIdx = 3;
+            if (!NNUEv2::load_model(model, err))
+                throw std::runtime_error(model + ": " + err);
+        } else if (NNUEv2::has_embedded()) {
+            if (!NNUEv2::load_embedded(err))
+                throw std::runtime_error("embedded net: " + err);
         } else {
             std::filesystem::path exeDir;
 #if defined(__linux__)
@@ -229,11 +236,9 @@ int main(int argc, char* argv[]) {
             }
             if (model.empty())
                 model = (exeDir / "cadenza40.fgn2").string();
+            if (!NNUEv2::load_model(model, err))
+                throw std::runtime_error(model + ": " + err);
         }
-
-        std::string err;
-        if (!NNUEv2::load_model(model, err))
-            throw std::runtime_error(model + ": " + err);
 
         Bitboards::init();
         Position::init();

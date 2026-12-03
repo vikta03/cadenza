@@ -17,6 +17,7 @@
 #include "nnue_v2.h"
 #include "position.h"
 #include "search.h"
+#include "syzygy.h"
 #include "timeman.h"
 #include "tt.h"
 
@@ -214,8 +215,18 @@ void cmd_setoption(std::istringstream& is) {
         Search::Contempt = std::clamp(std::stoi(value), -100, 100);
     } else if (name == "UCI_Chess960") {
         UCI::Chess960 = parse_bool();
+    } else if (name == "SyzygyPath") {
+        Search::clear();
+        Syzygy::configure(value);
+    } else if (name == "SyzygyProbeDepth") {
+        Syzygy::ProbeDepth = parse_int(1, 100);
+    } else if (name == "SyzygyProbeLimit") {
+        Syzygy::ProbeLimit = parse_int(0, 7);
+    } else if (name == "Syzygy50MoveRule") {
+        Syzygy::Rule50 = parse_bool();
     } else if (name == "EvalFile" || name == "NetPath") {
         std::string err;
+        Search::wait();
         if (!NNUEv2::load_model(value, err))
             std::cout << "info string error " << name << " " << err << std::endl;
         else {
@@ -230,12 +241,12 @@ void cmd_setoption(std::istringstream& is) {
 }
 
 #ifndef CADENZA_ID_NAME
-#define CADENZA_ID_NAME "Cadenza 4.1"
+#define CADENZA_ID_NAME "Cadenza 4.2"
 #endif
 
 void print_uci() {
     std::cout << "id name " << CADENZA_ID_NAME << "\n"
-              << "id author Remmy Victor\n"
+              << "id author Sserwanja Remmy Victor\n"
               << "option name Hash type spin default " << UCI::DEFAULT_HASH_MB
               << " min 1 max 32768\n"
               << "option name Threads type spin default 1 min 1 max 256\n"
@@ -245,6 +256,10 @@ void print_uci() {
               << "option name AdaptiveTime type check default true\n"
               << "option name Contempt type spin default 0 min -100 max 100\n"
               << "option name UCI_Chess960 type check default false\n"
+              << "option name SyzygyPath type string default <empty>\n"
+              << "option name SyzygyProbeDepth type spin default 1 min 1 max 100\n"
+              << "option name SyzygyProbeLimit type spin default 7 min 0 max 7\n"
+              << "option name Syzygy50MoveRule type check default true\n"
               << "option name EvalFile type string default " << NNUEv2::model_path() << "\n"
               << "option name NetPath type string default " << NNUEv2::model_path() << "\n"
               << "option name Clear Hash type button\n";

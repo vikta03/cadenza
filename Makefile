@@ -1,6 +1,8 @@
-CXX      ?= g++
-TARGET   ?= cadenza
-ARCH     ?= native
+CXX       ?= g++
+TARGET    ?= cadenza
+ARCH      ?= native
+EMBED_NET ?=
+
 CXXFLAGS := -std=c++20 -O3 -DNDEBUG -flto -pthread \
             -DCADENZA_V2_TM -DC4_TM_SAFE \
             -DOPT_NNUE_FAST_INC -DOPT_ALIGNED_FT -DC4_FAST_SIMD \
@@ -8,8 +10,12 @@ CXXFLAGS := -std=c++20 -O3 -DNDEBUG -flto -pthread \
             -DCADENZA_L1=1280 -DCADENZA_KING_BUCKETS=32 -DCADENZA_OUTPUT_BUCKETS=16 \
             -DFORGE_TUNE_HEADER='"spsa_params_m2_macro.h"' \
             -DFORGE_V2_TUNE_HEADER='"spsa_v2_params_m2_macro.h"' \
-            -DCADENZA_ID_NAME='"Cadenza 4.1"' \
-            -Isrc
+            -DCADENZA_ID_NAME='"Cadenza 4.2"' \
+            -Isrc -Isrc/syzygy
+
+ifneq ($(EMBED_NET),)
+  CXXFLAGS += -DCADENZA_EMBED_NET='"$(EMBED_NET)"'
+endif
 
 ifeq ($(ARCH),native)
   CXXFLAGS += -march=native
@@ -27,8 +33,8 @@ else ifeq ($(ARCH),portable)
 endif
 
 SRCS := src/bitboard.cpp src/main.cpp src/movegen.cpp src/movepick.cpp \
-        src/nnue_v2.cpp src/position.cpp src/search.cpp src/timeman.cpp \
-        src/tt.cpp src/uci.cpp
+        src/nnue_v2.cpp src/position.cpp src/search.cpp src/syzygy.cpp \
+        src/syzygy/tbprobe.cpp src/timeman.cpp src/tt.cpp src/uci.cpp
 
 .PHONY: all verify clean
 

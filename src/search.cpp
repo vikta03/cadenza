@@ -24,6 +24,7 @@
 #include "movegen.h"
 #include "movepick.h"
 #include "nnue_v2.h"
+#include "syzygy.h"
 #include "tt.h"
 #include "uci.h"
 
@@ -930,6 +931,24 @@ Value search(Position& pos, Stack* ss, Value alpha, Value beta, int depth, bool 
         return ttValue;
     }
 
+    // --- 1b. Syzygy WDL Interior Probe ---
+    if (!rootNode && !excludedMove) {
+        Value tbVal = VALUE_NONE;
+        if (Syzygy::interior(pos, ss->ply, depth, tbVal)) {
+            const Bound bound = tbVal > VALUE_DRAW ? BOUND_LOWER
+                              : tbVal < VALUE_DRAW ? BOUND_UPPER
+                                                   : BOUND_EXACT;
+            if (bound == BOUND_EXACT
+                || (bound == BOUND_LOWER ? tbVal >= beta : tbVal <= alpha)) {
+                TT.save(tte, posKey, value_to_tt(tbVal, ss->ply), ss->ttPv, bound,
+                        std::min(MAX_PLY - 1, depth + 6), MOVE_NONE, VALUE_NONE, TT.generation());
+                return tbVal;
+            }
+            if (PvNode && bound == BOUND_LOWER && tbVal > alpha)
+                alpha = tbVal;
+        }
+    }
+
     // --- 2. Static Evaluation & Correction History ---
     Value eval          = VALUE_NONE;
     Value rawStaticEval = VALUE_NONE;
@@ -1605,7 +1624,7 @@ std::string format_pv_line(const RootMove& rm, int depth, TimePoint elapsed, int
     ss << "info depth " << depth << " seldepth " << rm.selDepth << " multipv " << (pvIdx + 1)
        << " score " << UCI::value(rm.uciScore) << " nodes " << reportedNodes << " nps "
        << (reportedNodes * 1000 / std::max<TimePoint>(elapsed, 1)) << " hashfull " << TT.hashfull()
-       << " time " << elapsed << " pv";
+       << " tbhits " << Syzygy::hits() << " time " << elapsed << " pv";
     for (Move m : rm.pv)
         ss << ' ' << UCI::move(m);
     return ss.str();
@@ -2158,11 +2177,32 @@ void Search::start(Position& pos, const LimitsType& limits) {
         }
     }
 
+    Syzygy::reset_hits();
     TT.new_search();
     Running.store(true, std::memory_order_relaxed);
 
     SearchThread = std::thread([&pos, nThreads, helperPositions] {
 #ifndef FORGE_EMBED_SPSA
+        CurrentWorker = Workers[0].get();
+        if (Syzygy::is_loaded() && !Workers[0]->rootMoves.empty() && Search::MultiPV == 1
+            && !Limits.mate && !Limits.infinite && !Pondering.load(std::memory_order_relaxed)) {
+            std::vector<Move> allowed;
+            allowed.reserve(Workers[0]->rootMoves.size());
+            for (const auto& rm : Workers[0]->rootMoves)
+                allowed.push_back(rm.pv[0]);
+            Syzygy::RootResult tb;
+            if (Syzygy::root(pos, allowed, tb)) {
+                const TimePoint elapsed = std::max<TimePoint>(1, Time.elapsed());
+                std::cout << "info depth 1 seldepth 1 multipv 1 score " << UCI::value(tb.value)
+                          << " nodes 1 nps 1000 hashfull " << TT.hashfull() << " tbhits "
+                          << Syzygy::hits() << " time " << elapsed << " pv " << UCI::move(tb.move)
+                          << std::endl;
+                wait_for_output_permission();
+                std::cout << "bestmove " << UCI::move(tb.move) << std::endl;
+                Running.store(false, std::memory_order_release);
+                return;
+            }
+        }
         HelperThreads.clear();
         if (nThreads > 1 && helperPositions) {
             HelperThreads.reserve(size_t(nThreads - 1));

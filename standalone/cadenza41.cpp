@@ -3074,7 +3074,7 @@ void init_magics(PieceType pt, Bitboard table[], Magic magics[]) {
             b = (b - m.mask) & m.mask;
         } while (b);
 
-        BitboardPRNG rng(uint64_t(seeds[rank_of(s)]));
+        BitboardPRNG rng{uint64_t(seeds[rank_of(s)])};
 
         for (int i = 0; i < size;) {
             // Require the magic to spread the top byte, a cheap prefilter that
@@ -4444,7 +4444,13 @@ bool TTEntry::save(Key k, Value v, bool pv, Bound b, int d, Move m, Value ev, ui
     return false;
 }
 
-TranspositionTable::~TranspositionTable() { std::free(table); }
+TranspositionTable::~TranspositionTable() {
+#if defined(_WIN32)
+    _aligned_free(table);
+#else
+    std::free(table);
+#endif
+}
 
 void TranspositionTable::resize(size_t mbSize) {
     const auto allocate = [&](size_t megabytes) {

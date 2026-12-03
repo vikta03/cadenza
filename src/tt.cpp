@@ -11,6 +11,9 @@
 #if defined(__linux__)
 #include <sys/mman.h>
 #endif
+#if defined(_WIN32)
+#include <malloc.h>
+#endif
 
 #if defined(__GNUC__) && (defined(__x86_64__) || defined(_M_X64) || defined(__i386__))
     #include <xmmintrin.h>
@@ -64,7 +67,13 @@ bool TTEntry::save(Key k, Value v, bool pv, Bound b, int d, Move m, Value ev, ui
     return false;
 }
 
-TranspositionTable::~TranspositionTable() { std::free(table); }
+TranspositionTable::~TranspositionTable() {
+#if defined(_WIN32)
+    _aligned_free(table);
+#else
+    std::free(table);
+#endif
+}
 
 void TranspositionTable::resize(size_t mbSize) {
     const auto allocate = [&](size_t megabytes) {

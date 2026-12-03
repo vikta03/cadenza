@@ -132,7 +132,7 @@ void init_magics(PieceType pt, Bitboard table[], Magic magics[]) {
             b = (b - m.mask) & m.mask;
         } while (b);
 
-        PRNG rng(uint64_t(seeds[rank_of(s)]));
+        PRNG rng{uint64_t(seeds[rank_of(s)])};
 
         for (int i = 0; i < size;) {
             // Require the magic to spread the top byte, a cheap prefilter that

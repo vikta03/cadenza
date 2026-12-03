@@ -182,7 +182,7 @@ int TranspositionTable::hashfull() const {
     int cnt = 0;
     for (int i = 0; i < 1000; ++i)
         for (int j = 0; j < CLUSTER_SIZE; ++j)
-            cnt += std::atomic_ref<const uint8_t>(table[i].entry[j].depth8)
+            cnt += std::atomic_ref<uint8_t>(const_cast<uint8_t&>(table[i].entry[j].depth8))
                        .load(std::memory_order_relaxed)
                 != 0;
     return cnt / CLUSTER_SIZE;

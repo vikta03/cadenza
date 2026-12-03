@@ -48,12 +48,12 @@ struct TTEntry {
 
     inline TTEntry load_relaxed() const {
         TTEntry out;
-        out.key16     = std::atomic_ref<const uint16_t>(key16).load(std::memory_order_relaxed);
-        out.move16    = std::atomic_ref<const uint16_t>(move16).load(std::memory_order_relaxed);
-        out.value16   = std::atomic_ref<const int16_t>(value16).load(std::memory_order_relaxed);
-        out.eval16    = std::atomic_ref<const int16_t>(eval16).load(std::memory_order_relaxed);
-        out.depth8    = std::atomic_ref<const uint8_t>(depth8).load(std::memory_order_relaxed);
-        out.genBound8 = std::atomic_ref<const uint8_t>(genBound8).load(std::memory_order_relaxed);
+        out.key16     = std::atomic_ref<uint16_t>(const_cast<uint16_t&>(key16)).load(std::memory_order_relaxed);
+        out.move16    = std::atomic_ref<uint16_t>(const_cast<uint16_t&>(move16)).load(std::memory_order_relaxed);
+        out.value16   = std::atomic_ref<int16_t>(const_cast<int16_t&>(value16)).load(std::memory_order_relaxed);
+        out.eval16    = std::atomic_ref<int16_t>(const_cast<int16_t&>(eval16)).load(std::memory_order_relaxed);
+        out.depth8    = std::atomic_ref<uint8_t>(const_cast<uint8_t&>(depth8)).load(std::memory_order_relaxed);
+        out.genBound8 = std::atomic_ref<uint8_t>(const_cast<uint8_t&>(genBound8)).load(std::memory_order_relaxed);
         return out;
     }
 

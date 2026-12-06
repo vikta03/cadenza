@@ -38,12 +38,23 @@ jobs:
       - name: Build zero-config embedded static Windows x86-64 binaries
         shell: bash
         run: |
-          SRCS="src/bitboard.cpp src/main.cpp src/movegen.cpp src/movepick.cpp src/nnue_v2.cpp src/position.cpp src/search.cpp src/syzygy.cpp src/syzygy/tbprobe.cpp src/timeman.cpp src/tt.cpp src/uci.cpp"
-          COMMON='-std=c++20 -O3 -DNDEBUG -flto -static -pthread -DCADENZA_V2_TM -DC4_TM_SAFE -DOPT_NNUE_FAST_INC -DOPT_ALIGNED_FT -DC4_FAST_SIMD -DS1A_BUGFIX -DS1A_TUNE -DS1B_CORRHIST -DS1B_V2 -DCADENZA_L1=1280 -DCADENZA_KING_BUCKETS=32 -DCADENZA_OUTPUT_BUCKETS=16 -DFORGE_TUNE_HEADER="spsa_params_m2_macro.h" -DFORGE_V2_TUNE_HEADER="spsa_v2_params_m2_macro.h" -DCADENZA_ID_NAME="Cadenza 4.2" -DCADENZA_EMBED_NET="cadenza40.fgn2" -Isrc -Isrc/syzygy'
-          eval g++ $COMMON -march=haswell -mavxvnni -mtune=generic -DOPT_PEXT $SRCS -o cadenza-4.2-win-x64-avxvnni.exe
-          eval g++ $COMMON -march=haswell -mtune=generic -DOPT_PEXT $SRCS -o cadenza-4.2-win-x64-avx2-bmi2.exe
-          eval g++ $COMMON -mavx2 -mpopcnt -mtune=generic $SRCS -o cadenza-4.2-win-x64-avx2.exe
-          eval g++ $COMMON $SRCS -o cadenza-4.2-win-x64-portable.exe
+          SRCS=(src/bitboard.cpp src/main.cpp src/movegen.cpp src/movepick.cpp src/nnue_v2.cpp src/position.cpp src/search.cpp src/syzygy.cpp src/syzygy/tbprobe.cpp src/timeman.cpp src/tt.cpp src/uci.cpp)
+          COMMON=(
+            -std=c++20 -O3 -DNDEBUG -flto -static -pthread
+            -DCADENZA_V2_TM -DC4_TM_SAFE
+            -DOPT_NNUE_FAST_INC -DOPT_ALIGNED_FT -DC4_FAST_SIMD
+            -DS1A_BUGFIX -DS1A_TUNE -DS1B_CORRHIST -DS1B_V2
+            -DCADENZA_L1=1280 -DCADENZA_KING_BUCKETS=32 -DCADENZA_OUTPUT_BUCKETS=16
+            '-DFORGE_TUNE_HEADER="spsa_params_m2_macro.h"'
+            '-DFORGE_V2_TUNE_HEADER="spsa_v2_params_m2_macro.h"'
+            '-DCADENZA_ID_NAME="Cadenza 4.2"'
+            '-DCADENZA_EMBED_NET="cadenza40.fgn2"'
+            -Isrc -Isrc/syzygy
+          )
+          g++ "${COMMON[@]}" -march=haswell -mavxvnni -mtune=generic -DOPT_PEXT "${SRCS[@]}" -o cadenza-4.2-win-x64-avxvnni.exe
+          g++ "${COMMON[@]}" -march=haswell -mtune=generic -DOPT_PEXT "${SRCS[@]}" -o cadenza-4.2-win-x64-avx2-bmi2.exe
+          g++ "${COMMON[@]}" -mavx2 -mpopcnt -mtune=generic "${SRCS[@]}" -o cadenza-4.2-win-x64-avx2.exe
+          g++ "${COMMON[@]}" "${SRCS[@]}" -o cadenza-4.2-win-x64-portable.exe
           ./cadenza-4.2-win-x64-portable.exe selftest
       - uses: actions/upload-artifact@v4
         with:

@@ -40,7 +40,7 @@ jobs:
         run: |
           SRCS=(src/bitboard.cpp src/main.cpp src/movegen.cpp src/movepick.cpp src/nnue_v2.cpp src/position.cpp src/search.cpp src/syzygy.cpp src/syzygy/tbprobe.cpp src/timeman.cpp src/tt.cpp src/uci.cpp)
           COMMON=(
-            -std=c++20 -O3 -DNDEBUG -flto -static -pthread
+            -std=c++20 -O3 -DNDEBUG -flto -static -pthread -Wl,--stack,16777216
             -DCADENZA_V2_TM -DC4_TM_SAFE
             -DOPT_NNUE_FAST_INC -DOPT_ALIGNED_FT -DC4_FAST_SIMD
             -DS1A_BUGFIX -DS1A_TUNE -DS1B_CORRHIST -DS1B_V2
@@ -56,6 +56,7 @@ jobs:
           g++ "${COMMON[@]}" -mavx2 -mpopcnt -mtune=generic "${SRCS[@]}" -o cadenza-4.2-win-x64-avx2.exe
           g++ "${COMMON[@]}" "${SRCS[@]}" -o cadenza-4.2-win-x64-portable.exe
           ./cadenza-4.2-win-x64-portable.exe selftest
+          ./cadenza-4.2-win-x64-avx2.exe selftest
       - uses: actions/upload-artifact@v4
         with:
           name: windows-bins

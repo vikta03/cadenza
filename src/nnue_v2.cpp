@@ -16,6 +16,7 @@ __asm__(
     ".incbin \"" CADENZA_EMBED_NET "\"\n"
     ".globl _cadenza_embedded_net_end\n"
     "_cadenza_embedded_net_end:\n"
+    ".text\n"
 );
 #elif defined(_WIN32)
 __asm__(
@@ -26,6 +27,7 @@ __asm__(
     ".incbin \"" CADENZA_EMBED_NET "\"\n"
     ".globl cadenza_embedded_net_end\n"
     "cadenza_embedded_net_end:\n"
+    ".text\n"
 );
 #else
 __asm__(
@@ -36,6 +38,7 @@ __asm__(
     ".incbin \"" CADENZA_EMBED_NET "\"\n"
     ".globl cadenza_embedded_net_end\n"
     "cadenza_embedded_net_end:\n"
+    ".text\n"
 );
 #endif
 extern "C" {

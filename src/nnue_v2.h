@@ -596,6 +596,16 @@ inline void vec_batch_update(int16_t* __restrict acc,
         _mm512_store_si512(reinterpret_cast<void*>(acc + offset + 160), r5);
         _mm512_store_si512(reinterpret_cast<void*>(acc + offset + 192), r6);
         _mm512_store_si512(reinterpret_cast<void*>(acc + offset + 224), r7);
+        if (copyDst) {
+            _mm512_store_si512(reinterpret_cast<void*>(copyDst + offset + 0), r0);
+            _mm512_store_si512(reinterpret_cast<void*>(copyDst + offset + 32), r1);
+            _mm512_store_si512(reinterpret_cast<void*>(copyDst + offset + 64), r2);
+            _mm512_store_si512(reinterpret_cast<void*>(copyDst + offset + 96), r3);
+            _mm512_store_si512(reinterpret_cast<void*>(copyDst + offset + 128), r4);
+            _mm512_store_si512(reinterpret_cast<void*>(copyDst + offset + 160), r5);
+            _mm512_store_si512(reinterpret_cast<void*>(copyDst + offset + 192), r6);
+            _mm512_store_si512(reinterpret_cast<void*>(copyDst + offset + 224), r7);
+        }
     }
 #elif defined(__AVX2__)
     constexpr int CHUNK = 128;  // 8 YMM registers
@@ -682,7 +692,7 @@ inline void vec_batch_update(int16_t* __restrict acc,
 #endif
 }
 
-#if defined(__AVX2__) && !defined(__AVX512BW__)
+#if defined(__AVX2__)
 inline int32_t hsum_epi32(__m256i v) {
     __m128i lo  = _mm256_castsi256_si128(v);
     __m128i hi  = _mm256_extracti128_si256(v, 1);
@@ -818,7 +828,7 @@ inline Value eval_deep_fast(const int16_t* __restrict us,
         const __m256i x  = _mm256_set1_epi32(in32[c]);
         const __m256i w0 = _mm256_load_si256(reinterpret_cast<const __m256i*>(W.l2Weight[b][c] + 0));
         const __m256i w1 = _mm256_load_si256(reinterpret_cast<const __m256i*>(W.l2Weight[b][c] + 32));
-#if defined(__AVXVNNI__)
+#if defined(__AVXVNNI__) || (defined(__AVX512VNNI__) && defined(__AVX512VL__))
         a0 = _mm256_dpbusd_epi32(a0, x, w0);
         a1 = _mm256_dpbusd_epi32(a1, x, w1);
 #else
@@ -876,7 +886,7 @@ inline Value eval_deep_fast(const int16_t* __restrict us,
     for (int c = 0; c < 4; ++c) {
         const __m256i x = _mm256_set1_epi32(a2_32[c]);
         const int8_t* w = W.l3WeightT[b][c];
-#if defined(__AVXVNNI__)
+#if defined(__AVXVNNI__) || (defined(__AVX512VNNI__) && defined(__AVX512VL__))
         o0 = _mm256_dpbusd_epi32(o0, x, _mm256_load_si256(reinterpret_cast<const __m256i*>(w + 0)));
         o1 = _mm256_dpbusd_epi32(o1, x, _mm256_load_si256(reinterpret_cast<const __m256i*>(w + 32)));
         o2 = _mm256_dpbusd_epi32(o2, x, _mm256_load_si256(reinterpret_cast<const __m256i*>(w + 64)));

@@ -34,8 +34,13 @@ struct LimitsType {
     bool              ponder         = false;
     bool              hasOwnClock    = false;
 
+    bool use_time_management(Color us) const {
+        return !movetime && !depth && !nodes && !mate && !infinite
+            && (hasOwnClock || time[us] > 0 || inc[us] > 0);
+    }
     bool use_time_management() const {
-        return !movetime && !depth && !nodes && !mate && !infinite && (time[WHITE] || time[BLACK]);
+        return !movetime && !depth && !nodes && !mate && !infinite
+            && (hasOwnClock || time[WHITE] > 0 || time[BLACK] > 0 || inc[WHITE] > 0 || inc[BLACK] > 0);
     }
 };
 

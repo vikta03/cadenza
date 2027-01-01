@@ -23,7 +23,6 @@ struct Stack {
     Move                  currentMove         = MOVE_NONE;
     Piece                 movedPiece          = NO_PIECE;
     Move                  excludedMove        = MOVE_NONE;
-    Move                  killers[2]          = {MOVE_NONE, MOVE_NONE};
     Value                 staticEval          = VALUE_NONE;
     int                   moveCount           = 0;
     int                   cutoffCnt           = 0;

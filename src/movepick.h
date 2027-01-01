@@ -11,6 +11,12 @@
 
 namespace boring {
 
+// Weights of the quiet move score in sixteenths, threat terms in 64ths. Every search thread copies them from the tuned values when it starts.
+struct QuietWeights { int main = 32, pawn = 16, c1 = 32, c2 = 16, c4 = 16, c6 = 8, low = 64, esc = 64, into = 64; };
+#if defined(FORGE_TUNE) || defined(FORGE_EMBED_SPSA)
+extern thread_local QuietWeights QW;
+#endif
+
 class MovePicker {
    public:
     // Full main search picker.
@@ -21,15 +27,10 @@ class MovePicker {
                const PawnHistory*      pawnHistory,
                const CaptureHistory*   captureHistory,
                const PieceToHistory**  continuationHistory,
-               const Move*             killers,
-               Move                    countermove,
+               const LowPlyHistory*    lowPlyHistory,
+               int                     ply,
                ThreatInfo*             threats,
                bool*                   threatsReady
-#ifdef S1C_MOD
-               ,
-               const LowPlyHistory*    lowPlyHistory = nullptr,
-               int                     ply           = 0
-#endif
     );
 
     // Quiescence picker (captures + queen promotions, or evasions if in check).
@@ -59,18 +60,15 @@ class MovePicker {
     const PawnHistory*      pawnHistory         = nullptr;
     const CaptureHistory*   captureHistory;
     const PieceToHistory**  continuationHistory;
-    ThreatInfo*             threats      = nullptr;
-    bool*                   threatsReady = nullptr;
-#ifdef S1C_MOD
     const LowPlyHistory*    lowPlyHistory = nullptr;
-    int                     ply           = 0;
-#endif
+    ThreatInfo*             threats       = nullptr;
+    bool*                   threatsReady  = nullptr;
 
-    Move    ttMove;
-    ExtMove refutations[3];
-    int     depth;
-    int     stage;
-    int     threshold = 0;
+    Move ttMove;
+    int  depth;
+    int  ply       = 0;
+    int  stage;
+    int  threshold = 0;
 
     ExtMove* cur            = nullptr;
     ExtMove* endMoves       = nullptr;

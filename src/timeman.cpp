@@ -16,61 +16,41 @@ void TimeManager::init(const LimitsType& limits, Color us, int ply, TimePoint mo
     startTime = limits.startTime;
     clockTime = limits.time[us];
 
-    if (limits.movetime) {
+    constexpr TimePoint MAX_SAFE_MS = TimePoint(1) << 40;  // ~34 years; prevents int64 * 100 overflow
+    const TimePoint     safeMoveTime = std::clamp<TimePoint>(limits.movetime, 0, MAX_SAFE_MS);
+
+    if (safeMoveTime) {
         optimumTime = 0;
-        maximumTime = std::max<TimePoint>(1, limits.movetime - moveOverhead);
+        maximumTime = std::max<TimePoint>(1, safeMoveTime - moveOverhead);
         return;
     }
 
-    if (!limits.use_time_management()) {
+    if (!limits.use_time_management(us)) {
         optimumTime = maximumTime = 0;
         return;
     }
 
-    const TimePoint left = std::max<TimePoint>(1, limits.time[us] - moveOverhead);
-    const TimePoint inc  = limits.inc[us];
-#ifdef S1D_TM
-    const int effPly = std::min(ply, 72);
-    const int mtg    = limits.movestogo
-                         ? std::min(limits.movestogo, 40)
-                         : std::max(20, 36 - (16 * effPly) / 72);
+    const TimePoint safeTime = std::clamp<TimePoint>(limits.time[us], 0, MAX_SAFE_MS);
+    const TimePoint safeInc  = std::clamp<TimePoint>(limits.inc[us], 0, MAX_SAFE_MS);
+    const TimePoint left     = std::max<TimePoint>(1, safeTime - moveOverhead);
+    const int       effPly   = std::min(ply, 60);
+    const int       mtg      = limits.movestogo ? std::clamp(limits.movestogo, 1, 40)
+                                                : std::max(18, 32 - (14 * effPly) / 60);
 
-    TimePoint base = left / mtg + inc * 85 / 100;
+    TimePoint base = left / mtg + safeInc * cfg.incPct / 100;
 
-    // Opening ramp: keep moves 1-8 lean so peak budget lands in middlegame (moves 14-35).
+    // Gentle ramp-up from the opening into the middlegame (65% at ply 0 -> 100% by ply 24).
     const int rampPly   = std::min(ply, 24);
-    const int rampScale = 65 + 35 * rampPly / 24;
+    const int rampBase  = std::min(cfg.rampBase, 65);
+    const int rampScale = rampBase + (100 - rampBase) * rampPly / 24;
     base                = base * rampScale / 100;
 
-    const TimePoint cap = std::max<TimePoint>(1, limits.movestogo ? left / 2 : left * 3 / 10);
-    optimumTime         = std::clamp<TimePoint>(base, TimePoint(1), cap);
-    maximumTime         = std::clamp<TimePoint>(optimumTime * 42 / 10, TimePoint(1),
-                                                std::max<TimePoint>(1, left * 6 / 10));
-    (void) cfg;
-#else
-    const int       effPly = std::min(ply, 60);
-    const int       mtg    = limits.movestogo ? std::min(limits.movestogo, 40)
-                                              : std::max(14, 24 - (10 * effPly) / 60);
-
-    TimePoint base = left / mtg + inc * cfg.incPct / 100;
-
-    // Gentle ramp-up from the opening into the middlegame (reaches 100% by ply 32).
-    const int rampPly   = std::min(ply, 32);
-    const int rampScale = cfg.rampBase + (100 - cfg.rampBase) * rampPly / 32;
-    base                = base * rampScale / 100;
-
-    const TimePoint cap = std::max<TimePoint>(1, limits.movestogo ? left / 2 : left * 4 / 10);
-    optimumTime         = std::clamp<TimePoint>(base, TimePoint(1), cap);
-#ifdef C4_TM_SAFE
     const TimePoint hardCap =
         (left < 300) ? std::max<TimePoint>(1, std::min<TimePoint>(left * 5 / 10, left > 30 ? left - 25 : left / 2))
                      : std::max<TimePoint>(1, left * 7 / 10);
-    maximumTime         = std::clamp<TimePoint>(optimumTime * cfg.maxMul10 / 10, TimePoint(1), hardCap);
-#else
-    maximumTime         = std::clamp<TimePoint>(optimumTime * cfg.maxMul10 / 10, TimePoint(1),
-                                                std::max<TimePoint>(1, left * 7 / 10));
-#endif
-#endif
+    const TimePoint cap = std::min(hardCap, std::max<TimePoint>(1, limits.movestogo ? left / 2 : left * 4 / 10));
+    optimumTime         = std::clamp<TimePoint>(base, TimePoint(1), cap);
+    maximumTime         = std::clamp<TimePoint>(optimumTime * cfg.maxMul10 / 10, optimumTime, hardCap);
 }
 
 }  // namespace boring

@@ -8,13 +8,24 @@
 
 namespace boring {
 
+#if defined(FORGE_TUNE) || defined(FORGE_EMBED_SPSA)
+thread_local QuietWeights QW;
+#else
+#include FORGE_TUNE_HEADER
+namespace Tuned {
+#define C6_FIXED(Name, Value, Min, Max) [[maybe_unused]] constexpr int Name = Value;
+FORGE_TUNE_PARAMS(C6_FIXED)
+#undef C6_FIXED
+}  // namespace Tuned
+constexpr QuietWeights QW{Tuned::QMain, Tuned::QPawn, Tuned::QC1, Tuned::QC2, Tuned::QC4, Tuned::QC6, Tuned::QLow, Tuned::QEsc, Tuned::QInto};
+#endif
+
 namespace {
 
 enum Stage {
     MAIN_TT,
     CAPTURE_INIT,
     GOOD_CAPTURE,
-    REFUTATION,
     QUIET_INIT,
     QUIET,
     BAD_CAPTURE,
@@ -56,30 +67,22 @@ MovePicker::MovePicker(const Position&         p,
                        const PawnHistory*      ph,
                        const CaptureHistory*   ch,
                        const PieceToHistory**  continuation,
-                       const Move*             killers,
-                       Move                    counter,
+                       const LowPlyHistory*    lph,
+                       int                     pl,
                        ThreatInfo*             thr,
                        bool*                   thrReady
-#ifdef S1C_MOD
-                       ,
-                       const LowPlyHistory*    lph,
-                       int                     searchPly
-#endif
 )
     : pos(p),
       mainHistory(mh),
       pawnHistory(ph),
       captureHistory(ch),
       continuationHistory(continuation),
+      lowPlyHistory(lph),
       threats(thr),
       threatsReady(thrReady),
-#ifdef S1C_MOD
-      lowPlyHistory(lph),
-      ply(searchPly),
-#endif
       ttMove(ttm),
-      refutations{{killers[0], 0}, {killers[1], 0}, {counter, 0}},
-      depth(d) {
+      depth(d),
+      ply(pl) {
     assert(d > 0);
     stage = (pos.checkers() ? EVASION_TT : MAIN_TT) + !(ttm && pos.pseudo_legal(ttm));
 }
@@ -94,7 +97,6 @@ MovePicker::MovePicker(const Position&         p,
       captureHistory(ch),
       continuationHistory(continuation),
       ttMove(ttm),
-      refutations{{MOVE_NONE, 0}, {MOVE_NONE, 0}, {MOVE_NONE, 0}},
       depth(0) {
     stage = (pos.checkers() ? EVASION_TT : QSEARCH_TT) + !(ttm && pos.pseudo_legal(ttm));
 }
@@ -105,12 +107,11 @@ MovePicker::MovePicker(const Position& p, Move ttm, int th, const CaptureHistory
       captureHistory(ch),
       continuationHistory(nullptr),
       ttMove(ttm),
-      refutations{{MOVE_NONE, 0}, {MOVE_NONE, 0}, {MOVE_NONE, 0}},
       depth(0),
       threshold(th) {
     assert(!pos.checkers());
     stage = PROBCUT_TT
-          + !(ttm && pos.capture_stage(ttm) && pos.pseudo_legal(ttm)
+          + !(ttm && pos.pseudo_legal(ttm) && pos.capture_stage(ttm)
               && pos.see_ge(ttm, threshold));
 }
 
@@ -122,13 +123,8 @@ void MovePicker::score<CAPTURES>() {
         const int       promo    = type_of(m) == PROMOTION
                                      ? SEE_PIECE_VALUE[promotion_type(m)] - SEE_PIECE_VALUE[PAWN]
                                      : 0;
-#ifdef S1B_CORRHIST
         m.value = 7 * (SEE_PIECE_VALUE[captured] + promo)
                 + (*captureHistory)(moved, to_sq(m), captured);
-#else
-        m.value = 7 * (SEE_PIECE_VALUE[captured] + promo)
-                + (*captureHistory)(moved, to_sq(m), captured) / 16;
-#endif
     }
 }
 
@@ -145,28 +141,28 @@ void MovePicker::score<QUIETS>() {
         const bool      fromThr = threats->threatened(pt, from);
         const bool      toThr   = threats->threatened(pt, to);
 
-        int v = 2 * (*mainHistory)(us, m, fromThr, toThr);
+        const QuietWeights& w = QW;
+        int v = w.main * (*mainHistory)(us, m, fromThr, toThr) / 16;
 
         if (pawnHistory)
-            v += (*pawnHistory)(pawnKey, moved, to);
-#ifdef S1C_MOD
-        if (lowPlyHistory && ply < LOW_PLY_HIST_PLIES)
-            v += 2 * (*lowPlyHistory)(ply, m);
-#endif
+            v += w.pawn * (*pawnHistory)(pawnKey, moved, to) / 16;
+
+        if (lowPlyHistory && ply < LOW_PLY_HISTORY_SIZE)
+            v += w.low * (*lowPlyHistory)(ply, m) / 16 / (1 + ply);
 
         if (continuationHistory) {
-            v += 2 * (*continuationHistory[0])(moved, to);
-            v += (*continuationHistory[1])(moved, to);
-            v += (*continuationHistory[3])(moved, to);
-            v += (*continuationHistory[5])(moved, to) / 2;
+            v += w.c1 * (*continuationHistory[0])(moved, to) / 16;
+            v += w.c2 * (*continuationHistory[1])(moved, to) / 16;
+            v += w.c4 * (*continuationHistory[3])(moved, to) / 16;
+            v += w.c6 * (*continuationHistory[5])(moved, to) / 16;
         }
 
         // Strong chess prior: escaping a lesser-piece threat is urgent;
-        // walking into one is usually bad.
+        // walking into one is usually bad (unless delivering a direct check).
         if (fromThr && !toThr)
-            v += (pt == QUEEN ? 9000 : pt == ROOK ? 6000 : 3500);
-        else if (toThr && !fromThr)
-            v -= (pt == QUEEN ? 9000 : pt == ROOK ? 6000 : 4000);
+            v += (pt == QUEEN ? 9000 : pt == ROOK ? 6000 : 3500) * w.esc / 64;
+        else if (toThr && !fromThr && !(pos.check_squares(pt) & to))
+            v -= (pt == QUEEN ? 9000 : pt == ROOK ? 6000 : 4000) * w.into / 64;
 
         m.value = v;
     }
@@ -223,22 +219,6 @@ Move MovePicker::next_move(bool skipQuiets) {
             *endBadCaptures++ = m;
         }
 
-        cur      = refutations;
-        endMoves = refutations + 3;
-        if (refutations[2].move == refutations[0].move
-            || refutations[2].move == refutations[1].move)
-            --endMoves;
-
-        ++stage;
-        [[fallthrough]];
-
-    case REFUTATION:
-        while (cur < endMoves) {
-            const Move m = (cur++)->move;
-            if (m != MOVE_NONE && m != ttMove && !pos.capture(m) && pos.pseudo_legal(m))
-                return m;
-        }
-
         ++stage;
         [[fallthrough]];
 
@@ -262,8 +242,7 @@ Move MovePicker::next_move(bool skipQuiets) {
         if (!skipQuiets)
             while (cur < endMoves) {
                 const Move m = *cur++;
-                if (m != ttMove && m != refutations[0].move && m != refutations[1].move
-                    && m != refutations[2].move)
+                if (m != ttMove)
                     return m;
             }
 

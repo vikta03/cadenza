@@ -45,7 +45,6 @@ struct StateInfo {
     int    rule50;
     int    pliesFromNull;
     Square epSquare;
-    int    phase;  // 0..24, used by Wide192 meta input #1
 
     // Rebuilt on every move:
     Key         key;
@@ -74,6 +73,7 @@ class Position {
 
     // Board queries
     Piece piece_on(Square s) const { return board[s]; }
+    const Piece* raw_board() const { return board; }
     bool  empty(Square s) const { return board[s] == NO_PIECE; }
 
     Bitboard pieces(PieceType pt = ALL_PIECES) const { return byTypeBB[pt]; }
@@ -113,7 +113,6 @@ class Position {
     Key    major_piece_key() const {
         return st->nonPawnKey[WHITE] ^ st->nonPawnKey[BLACK] ^ st->minorPieceKey;
     }
-    int    phase() const { return st->phase; }
     Value  non_pawn_material(Color c) const { return st->nonPawnMaterial[c]; }
     Value  non_pawn_material() const {
         return st->nonPawnMaterial[WHITE] + st->nonPawnMaterial[BLACK];
@@ -163,9 +162,23 @@ class Position {
     // Draws
     bool is_draw(int ply) const;
     bool has_repeated() const;
+    bool upcoming_repetition(int ply) const;   // can the side to move repeat an earlier position with one move?
 
     // Deep copy of Position with an independent StateInfo history chain (for Lazy SMP helpers).
     void clone_into(Position& dst, std::vector<StateInfo>& storage) const;
+
+    // Compact 72-byte board snapshot for fast BFS graph solvers (e.g. FortressOracle).
+    struct CompactPos {
+        Bitboard byType[6];          // PAWN..KING (indices 0..5 = PieceType 1..6)
+        Bitboard whiteBB;
+        uint8_t  stm;
+        uint8_t  castlingRights;
+        uint8_t  epSquare;
+        uint8_t  chess960;
+        uint8_t  castlingRookSq[4];  // indexed by {WHITE_OO, WHITE_OOO, BLACK_OO, BLACK_OOO}
+    };
+    CompactPos to_compact() const;
+    void       from_compact(const CompactPos& cp, StateInfo* si);
 
     // Debugging / verification
     bool pos_is_ok() const;
@@ -176,6 +189,7 @@ class Position {
     Key  compute_non_pawn_key(Color c) const;
 
    private:
+    void clear_fields();
     void set_castling_right(Color c, Square rfrom);
     void set_state() const;
     void set_check_info() const;

@@ -1,50 +1,21 @@
-CXX       ?= g++
-TARGET    ?= cadenza
-ARCH      ?= native
-EMBED_NET ?=
-
-CXXFLAGS := -std=c++20 -O3 -DNDEBUG -flto -pthread \
-            -DCADENZA_V2_TM -DC4_TM_SAFE \
-            -DOPT_NNUE_FAST_INC -DOPT_ALIGNED_FT -DC4_FAST_SIMD \
-            -DS1A_BUGFIX -DS1A_TUNE -DS1B_CORRHIST -DS1B_V2 \
-            -DCADENZA_L1=1280 -DCADENZA_KING_BUCKETS=32 -DCADENZA_OUTPUT_BUCKETS=16 \
-            -DFORGE_TUNE_HEADER='"spsa_params_m2_macro.h"' \
-            -DFORGE_V2_TUNE_HEADER='"spsa_v2_params_m2_macro.h"' \
-            -DCADENZA_ID_NAME='"Cadenza 4.2"' \
-            -Isrc -Isrc/syzygy
-
-ifneq ($(EMBED_NET),)
-  CXXFLAGS += -DCADENZA_EMBED_NET='"$(EMBED_NET)"'
-endif
-
-ifeq ($(ARCH),native)
-  CXXFLAGS += -march=native
-  ifneq ($(filter x86_64 amd64,$(shell uname -m 2>/dev/null)),)
-    CXXFLAGS += -DOPT_PEXT
-  endif
-else ifeq ($(ARCH),avxvnni)
-  CXXFLAGS += -march=haswell -mavxvnni -mtune=generic -DOPT_PEXT
-else ifeq ($(ARCH),avx2)
-  CXXFLAGS += -march=haswell -mtune=generic -DOPT_PEXT
-else ifeq ($(ARCH),avx2-nopext)
-  CXXFLAGS += -march=haswell -mtune=generic
-else ifeq ($(ARCH),portable)
-  CXXFLAGS +=
-endif
-
-SRCS := src/bitboard.cpp src/main.cpp src/movegen.cpp src/movepick.cpp \
-        src/nnue_v2.cpp src/position.cpp src/search.cpp src/syzygy.cpp \
-        src/syzygy/tbprobe.cpp src/timeman.cpp src/tt.cpp src/uci.cpp
-
-.PHONY: all verify clean
-
-all: $(TARGET)
-
-$(TARGET): $(SRCS)
-	$(CXX) $(CXXFLAGS) $(SRCS) -o $(TARGET)
-
-verify: $(SRCS)
-	$(CXX) $(filter-out -O3 -DNDEBUG -flto,$(CXXFLAGS)) -O2 -g $(SRCS) -o $(TARGET)-verify
-
-clean:
-	rm -f $(TARGET) $(TARGET)-verify $(TARGET).exe
+# Cadenza 6.   make = fast development build + checked build (asserts on), compiled in parallel, only what changed.
+# ./package_cadenza.sh VERSION makes the release builds (speed profile, all checks).
+VERSION ?= 6.0-dev
+NET     ?= $(CURDIR)/models/cadenza60.c6
+CXX     ?= g++
+D       ?= build
+ARCH    ?= -march=native
+S = $(wildcard src/*.cpp) src/syzygy/tbprobe.cpp
+C = -std=c++20 -pthread -Wall -Wextra -Wno-unused-parameter -DOPT_PEXT '-DFORGE_TUNE_HEADER="spsa_params_v5_macro.h"' '-DFORGE_V2_TUNE_HEADER="spsa_v2_params_v5_macro.h"' -Isrc -Isrc/syzygy $(EMBED)
+EMBED = $(if $(wildcard $(NET)),'-DCADENZA_EMBED_NET="$(NET)"')
+FAST  = -O3 -DNDEBUG $(ARCH) $(X)
+CHECK = -O2 -g $(ARCH) $(Y)
+all: $(D)/cadenza $(D)/cadenza-verify
+$(D)/cadenza: $(patsubst src/%.cpp,$(D)/r/%.o,$(S)) ; $(CXX) $(FAST) -pthread $^ -o $@
+$(D)/cadenza-verify: $(patsubst src/%.cpp,$(D)/v/%.o,$(S)) ; $(CXX) -pthread $^ -o $@
+$(D)/r/%.o: src/%.cpp ; @mkdir -p $(dir $@); $(CXX) $(FAST) $(C) '-DCADENZA_ID_NAME="Cadenza $(VERSION)"' -MMD -c $< -o $@
+$(D)/v/%.o: src/%.cpp ; @mkdir -p $(dir $@); $(CXX) $(CHECK) $(C) '-DCADENZA_ID_NAME="Cadenza $(VERSION) Verify"' -MMD -c $< -o $@
+$(D)/r/c6_eval.o $(D)/v/c6_eval.o: $(wildcard $(NET))
+clean: ; rm -rf $(D)
+.PHONY: all clean
+-include $(wildcard $(D)/r/*.d $(D)/v/*.d)

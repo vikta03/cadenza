@@ -1,6 +1,6 @@
 #define FORGE_V2_TUNE_PARAMS(X) \
-    X(RfpCorrMul, 20, 0, 80) \
-    X(LmrCorrMul, 27, 0, 128) \
+    X(RfpCorrMul, 14, 0, 80) \
+    X(LmrCorrMul, 13, 0, 128) \
     X(TmMtg, 18, 12, 36) \
     X(TmIncPct, 92, 60, 100) \
     X(TmMaxMul, 41, 20, 65) \

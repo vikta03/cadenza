@@ -16,8 +16,10 @@ constexpr int DEFAULT_HASH_MB = 64;
 extern bool Chess960;
 
 void        loop();
+void        send(const std::string& line);
 std::string square(Square s);
 std::string move(Move m);
+std::string move(Move m, bool chess960);
 std::string value(Value v);
 Move        to_move(const Position& pos, const std::string& str);
 

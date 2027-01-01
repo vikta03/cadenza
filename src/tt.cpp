@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <new>
 #if defined(__linux__)
 #include <sys/mman.h>
@@ -58,10 +59,15 @@ bool TTEntry::save(Key k, Value v, bool pv, Bound b, int d, Move m, Value ev, ui
         std::atomic_ref<uint16_t>(key16).store(encKey, std::memory_order_relaxed);
         return true;
     } else if (newMove != cur.move16) {
-        // Only move updated for an existing matching key: keep XOR checksum consistent.
+        // Only move updated for an existing matching key: rewrite all fields from snapshot
+        // so concurrent SMP readers never see a torn entry.
         const uint16_t encKey =
             uint16_t(k16 ^ payload_xor(newMove, cur.value16, cur.eval16, cur.depth8, cur.genBound8));
         std::atomic_ref<uint16_t>(move16).store(newMove, std::memory_order_relaxed);
+        std::atomic_ref<int16_t>(value16).store(cur.value16, std::memory_order_relaxed);
+        std::atomic_ref<int16_t>(eval16).store(cur.eval16, std::memory_order_relaxed);
+        std::atomic_ref<uint8_t>(depth8).store(cur.depth8, std::memory_order_relaxed);
+        std::atomic_ref<uint8_t>(genBound8).store(cur.genBound8, std::memory_order_relaxed);
         std::atomic_ref<uint16_t>(key16).store(encKey, std::memory_order_relaxed);
     }
     return false;
@@ -77,14 +83,20 @@ TranspositionTable::~TranspositionTable() {
 
 void TranspositionTable::resize(size_t mbSize) {
     const auto allocate = [&](size_t megabytes) {
-        const size_t bytes           = megabytes * 1024 * 1024;
+        if (megabytes == 0 || megabytes > (std::numeric_limits<size_t>::max() >> 20))
+            return false;
+        const size_t bytes           = megabytes << 20;
         const size_t bytesPerCluster = sizeof(Cluster);
         const size_t count           = std::max<size_t>(2, (bytes / bytesPerCluster) & ~size_t(1));
-        const size_t allocBytes      = ((count * sizeof(Cluster) + (2ULL << 20) - 1) & ~((2ULL << 20) - 1));
+        const size_t clusterBytes    = count * sizeof(Cluster);
+        constexpr size_t HUGE_ALIGN  = 2ULL << 20;
+        if (clusterBytes > std::numeric_limits<size_t>::max() - (HUGE_ALIGN - 1))
+            return false;
+        const size_t allocBytes = (clusterBytes + HUGE_ALIGN - 1) & ~(HUGE_ALIGN - 1);
 #if defined(_WIN32)
         auto* replacement = static_cast<Cluster*>(_aligned_malloc(allocBytes, 64));
 #else
-        auto* replacement = static_cast<Cluster*>(std::aligned_alloc(2ULL << 20, allocBytes));
+        auto* replacement = static_cast<Cluster*>(std::aligned_alloc(HUGE_ALIGN, allocBytes));
 #endif
         if (!replacement)
             return false;
@@ -102,9 +114,12 @@ void TranspositionTable::resize(size_t mbSize) {
         return true;
     };
 
-    if (!allocate(std::max<size_t>(1, mbSize))
-        && !allocate(std::max<size_t>(1, std::min<size_t>(mbSize, 16))))
-        throw std::bad_alloc();
+    if (!allocate(std::max<size_t>(1, mbSize))) {
+        if (table)
+            throw std::bad_alloc();
+        if (!allocate(std::max<size_t>(1, std::min<size_t>(mbSize, 16))))
+            throw std::bad_alloc();
+    }
 }
 
 void TranspositionTable::clear() {
@@ -123,7 +138,11 @@ void TranspositionTable::store_eval(TTEntry* entry, Value eval) {
     const int16_t  newEv  = int16_t(eval);
     const uint16_t encKey =
         uint16_t(k16 ^ TTEntry::payload_xor(cur.move16, cur.value16, newEv, cur.depth8, cur.genBound8));
+    std::atomic_ref<uint16_t>(entry->move16).store(cur.move16, std::memory_order_relaxed);
+    std::atomic_ref<int16_t>(entry->value16).store(cur.value16, std::memory_order_relaxed);
     std::atomic_ref<int16_t>(entry->eval16).store(newEv, std::memory_order_relaxed);
+    std::atomic_ref<uint8_t>(entry->depth8).store(cur.depth8, std::memory_order_relaxed);
+    std::atomic_ref<uint8_t>(entry->genBound8).store(cur.genBound8, std::memory_order_relaxed);
     std::atomic_ref<uint16_t>(entry->key16).store(encKey, std::memory_order_relaxed);
 }
 
@@ -154,10 +173,13 @@ TTEntry* TranspositionTable::probe(Key key, bool& found, TTEntry& outData) const
         }
         if (snaps[i].decoded_key16() == key16) {
             const uint8_t refreshed = uint8_t(generation8 | (snaps[i].genBound8 & (GENERATION_DELTA - 1)));
-            // Avoid dirtying shared cache lines when generation already matches.
+            // Avoid dirtying shared cache lines when generation already matches, and use CAS
+            // so concurrent pv/bound bits are never clobbered.
             if (refreshed != snaps[i].genBound8) {
-                std::atomic_ref<uint8_t>(tte[i].genBound8).store(refreshed, std::memory_order_relaxed);
-                snaps[i].genBound8 = refreshed;
+                uint8_t expected = snaps[i].genBound8;
+                if (std::atomic_ref<uint8_t>(tte[i].genBound8)
+                        .compare_exchange_strong(expected, refreshed, std::memory_order_relaxed))
+                    snaps[i].genBound8 = refreshed;
             }
             found   = true;
             outData = snaps[i];
@@ -179,13 +201,20 @@ TTEntry* TranspositionTable::probe(Key key, bool& found, TTEntry& outData) const
 }
 
 int TranspositionTable::hashfull() const {
-    int cnt = 0;
-    for (int i = 0; i < 1000; ++i)
-        for (int j = 0; j < CLUSTER_SIZE; ++j)
-            cnt += std::atomic_ref<uint8_t>(const_cast<uint8_t&>(table[i].entry[j].depth8))
-                       .load(std::memory_order_relaxed)
-                != 0;
-    return cnt / CLUSTER_SIZE;
+    if (!table || !clusterCount)
+        return 0;
+    const size_t limit = std::min<size_t>(1000, clusterCount);
+    size_t       cnt   = 0;
+    for (size_t i = 0; i < limit; ++i)
+        for (int j = 0; j < CLUSTER_SIZE; ++j) {
+            const uint8_t d = std::atomic_ref<uint8_t>(const_cast<uint8_t&>(table[i].entry[j].depth8))
+                                  .load(std::memory_order_relaxed);
+            const uint8_t gb =
+                std::atomic_ref<uint8_t>(const_cast<uint8_t&>(table[i].entry[j].genBound8))
+                    .load(std::memory_order_relaxed);
+            cnt += (d != 0 && (gb & GENERATION_MASK) == generation8);
+        }
+    return int(cnt * 1000 / (limit * CLUSTER_SIZE));
 }
 
 }  // namespace boring

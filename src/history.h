@@ -88,12 +88,24 @@ struct ButterflyHistory {
     void clear() { std::memset(table, 0, sizeof(table)); }
 };
 
+// Near-root ply-specific quiet history (plies 0..3, 32 KB L1-resident).
+constexpr int LOW_PLY_HISTORY_SIZE = 4;
+
+struct LowPlyHistory {
+    StatsEntry<MAIN_HISTORY_LIMIT> table[LOW_PLY_HISTORY_SIZE][int(SQUARE_NB) * int(SQUARE_NB)];
+
+    StatsEntry<MAIN_HISTORY_LIMIT>& operator()(int ply, Move m) {
+        return table[ply][from_to(m)];
+    }
+    int operator()(int ply, Move m) const {
+        return table[ply][from_to(m)];
+    }
+
+    void clear() { std::memset(table, 0, sizeof(table)); }
+};
+
 // Pawn-structure quiet history: "in this pawn skeleton, how good is (piece -> to)?"
-#ifdef S1C_MOD
-constexpr int PAWN_HISTORY_SIZE = 512;
-#else
 constexpr int PAWN_HISTORY_SIZE = 256;
-#endif
 constexpr int PAWN_HISTORY_MASK = PAWN_HISTORY_SIZE - 1;
 
 struct PawnHistory {
@@ -140,27 +152,6 @@ struct ContinuationHistory {
     void            clear() { std::memset(table, 0, sizeof(table)); }
 };
 
-struct CounterMoveHistory {
-    Move table[PIECE_NB][SQUARE_NB] = {};
-
-    Move& operator()(Piece pc, Square to) { return table[pc][to]; }
-    Move  operator()(Piece pc, Square to) const { return table[pc][to]; }
-    void  clear() { std::memset(table, 0, sizeof(table)); }
-};
-
-#ifdef S1C_MOD
-constexpr int LOW_PLY_HIST_PLIES = 4;
-struct LowPlyHistory {
-    StatsEntry<MAIN_HISTORY_LIMIT> table[LOW_PLY_HIST_PLIES][int(SQUARE_NB) * int(SQUARE_NB)];
-
-    StatsEntry<MAIN_HISTORY_LIMIT>& operator()(int ply, Move m) {
-        return table[ply][from_to(m)];
-    }
-    int operator()(int ply, Move m) const { return table[ply][from_to(m)]; }
-    void clear() { std::memset(table, 0, sizeof(table)); }
-};
-#endif
-
 // Multi-table static-evaluation correction history (scaled by 256 internally).
 constexpr int CORR_SIZE  = 1 << 14;
 constexpr int CORR_MASK  = CORR_SIZE - 1;
@@ -183,12 +174,7 @@ struct CorrectionHistory {
     CorrectionEntry nonPawn[COLOR_NB][COLOR_NB][CORR_SIZE]{};
     CorrectionEntry cont2[COLOR_NB][CORR_SIZE]{};
     CorrectionEntry prevMove[COLOR_NB][PIECE_NB][SQUARE_NB]{};
-#ifdef S1B_CORRHIST
     CorrectionEntry major[COLOR_NB][CORR_SIZE]{};
-#endif
-#ifdef C4_CORRHIST_V3
-    CorrectionEntry cont4[COLOR_NB][CORR_SIZE]{};
-#endif
 
     static size_t index(Key k) { return size_t((k ^ (k >> 32)) & CORR_MASK); }
 
@@ -198,12 +184,7 @@ struct CorrectionHistory {
         std::memset(nonPawn, 0, sizeof(nonPawn));
         std::memset(cont2, 0, sizeof(cont2));
         std::memset(prevMove, 0, sizeof(prevMove));
-#ifdef S1B_CORRHIST
         std::memset(major, 0, sizeof(major));
-#endif
-#ifdef C4_CORRHIST_V3
-        std::memset(cont4, 0, sizeof(cont4));
-#endif
     }
 };
 

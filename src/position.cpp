@@ -8,6 +8,7 @@
 #include <cstring>
 #include <iostream>
 #include <sstream>
+#include <stdexcept>
 #include <string_view>
 
 #include "movegen.h"
@@ -24,6 +25,11 @@ Key SIDE;
 }  // namespace Zobrist
 
 namespace {
+
+Key           CuckooKey[8192];
+int           CuckooSquares[8192];
+constexpr int cuckoo1(Key k) { return int(k & 0x1FFF); }
+constexpr int cuckoo2(Key k) { return int(k >> 16 & 0x1FFF); }
 
 constexpr std::string_view PIECE_TO_CHAR = " PNBRQK  pnbrqk";
 
@@ -65,81 +71,162 @@ void Position::init() {
     }
 
     Zobrist::SIDE = rng.rand();
+
+    // Every reversible move, found by the key change it makes (Marcel van Kervinck's cuckoo tables).
+    int count = 0;
+    for (Piece pc : {W_KNIGHT, W_BISHOP, W_ROOK, W_QUEEN, W_KING, B_KNIGHT, B_BISHOP, B_ROOK, B_QUEEN, B_KING})
+        for (int a = 0; a < 64; ++a)
+            for (int b = a + 1; b < 64; ++b)
+                if (attacks_bb(type_of(pc), Square(a), 0) & Square(b)) {
+                    Key k = Zobrist::PSQ[pc][a] ^ Zobrist::PSQ[pc][b] ^ Zobrist::SIDE;
+                    int sq = a | b << 6;
+                    for (int i = cuckoo1(k);; i = i == cuckoo1(k) ? cuckoo2(k) : cuckoo1(k)) {
+                        std::swap(CuckooKey[i], k);
+                        std::swap(CuckooSquares[i], sq);
+                        if (!k)
+                            break;
+                    }
+                    ++count;
+                }
+    if (count != 3668)
+        std::abort();
 }
 
 // ------------------------------------------------------------------ setup
 
+void Position::clear_fields() {
+    std::fill(std::begin(board), std::end(board), NO_PIECE);
+    std::fill(std::begin(byTypeBB), std::end(byTypeBB), Bitboard(0));
+    std::fill(std::begin(byColorBB), std::end(byColorBB), Bitboard(0));
+    std::fill(std::begin(pieceCount), std::end(pieceCount), 0);
+    std::fill(std::begin(castlingRightsMask), std::end(castlingRightsMask), 0);
+    std::fill(std::begin(castlingRookSquare), std::end(castlingRookSquare), SQ_NONE);
+    std::fill(std::begin(castlingPath), std::end(castlingPath), Bitboard(0));
+    chess960   = false;
+    sideToMove = WHITE;
+    gamePly    = 0;
+    st         = nullptr;
+}
+
 Position& Position::set(const std::string& fenStr, StateInfo* si, bool isChess960) {
-    unsigned char      token;
-    Square             sq = SQ_A8;
     std::istringstream ss(fenStr);
 
-    std::memset(this, 0, sizeof(Position));
+    clear_fields();
     st       = si;
     *st      = StateInfo{};
     chess960 = isChess960;
 
-    ss >> std::noskipws;
+    std::string placement;
+    if (!(ss >> placement))
+        throw std::runtime_error("invalid FEN: empty string");
 
-    while ((ss >> token) && !isspace(token)) {
-        if (isdigit(token))
-            sq += (token - '0') * EAST;
-        else if (token == '/')
-            sq += 2 * SOUTH;
-        else {
-            const size_t idx = PIECE_TO_CHAR.find(token);
-            if (idx != std::string_view::npos) {
-                put_piece(Piece(idx), sq);
-                ++sq;
+    int rank = 7;
+    int file = 0;
+    for (char ch : placement) {
+        if (ch == '/') {
+            if (file != 8 || rank == 0)
+                throw std::runtime_error("invalid FEN: malformed rank");
+            --rank;
+            file = 0;
+        } else if (ch >= '1' && ch <= '8') {
+            file += (ch - '0');
+            if (file > 8)
+                throw std::runtime_error("invalid FEN: rank overflow");
+        } else {
+            const size_t idx = PIECE_TO_CHAR.find(ch);
+            if (ch == ' ' || idx == std::string_view::npos || file >= 8)
+                throw std::runtime_error("invalid FEN: invalid piece character");
+            const Square sq = make_square(File(file), Rank(rank));
+            if (!is_ok(sq))
+                throw std::runtime_error("invalid FEN: square out of range");
+            put_piece(Piece(idx), sq);
+            ++file;
+        }
+    }
+    if (rank != 0 || file != 8)
+        throw std::runtime_error("invalid FEN: incomplete board");
+
+    if (count<KING>(WHITE) != 1 || count<KING>(BLACK) != 1)
+        throw std::runtime_error("invalid FEN: expected exactly one king per side");
+    if (pieces(PAWN) & (RANK_1BB | RANK_8BB))
+        throw std::runtime_error("invalid FEN: pawn on first or eighth rank");
+
+    std::string stmStr;
+    if (!(ss >> stmStr) || (stmStr != "w" && stmStr != "b"))
+        throw std::runtime_error("invalid FEN: invalid side to move");
+    sideToMove = (stmStr == "w") ? WHITE : BLACK;
+
+    std::string castlingStr;
+    if (ss >> castlingStr && castlingStr != "-") {
+        for (char raw : castlingStr) {
+            const Color  c    = std::islower(static_cast<unsigned char>(raw)) ? BLACK : WHITE;
+            const Piece  rook = make_piece(c, ROOK);
+            const char   t    = char(std::toupper(static_cast<unsigned char>(raw)));
+            const Rank   r1   = relative_rank(c, RANK_1);
+            const Square ksq  = king_square(c);
+            if (rank_of(ksq) != r1)
+                continue;
+
+            Square rsq = SQ_NONE;
+            if (t == 'K') {
+                for (int f = int(FILE_H); f > int(file_of(ksq)); --f) {
+                    const Square s = make_square(File(f), r1);
+                    if (piece_on(s) == rook) {
+                        rsq = s;
+                        break;
+                    }
+                }
+            } else if (t == 'Q') {
+                for (int f = int(FILE_A); f < int(file_of(ksq)); ++f) {
+                    const Square s = make_square(File(f), r1);
+                    if (piece_on(s) == rook) {
+                        rsq = s;
+                        break;
+                    }
+                }
+            } else if (t >= 'A' && t <= 'H') {
+                const Square s = make_square(File(t - 'A'), r1);
+                if (s != ksq && piece_on(s) == rook)
+                    rsq = s;
+            } else {
+                throw std::runtime_error("invalid FEN: bad castling character");
             }
+
+            if (rsq != SQ_NONE)
+                set_castling_right(c, rsq);
         }
     }
 
-    ss >> token;
-    sideToMove = (token == 'w' ? WHITE : BLACK);
-    ss >> token;
-
-    while ((ss >> token) && !isspace(token)) {
-        const Color c    = std::islower(token) ? BLACK : WHITE;
-        const Piece rook = make_piece(c, ROOK);
-        const char  t    = char(std::toupper(token));
-
-        Square rsq;
-        if (t == 'K')
-            for (rsq = relative_square(c, SQ_H1); piece_on(rsq) != rook; --rsq) {}
-        else if (t == 'Q')
-            for (rsq = relative_square(c, SQ_A1); piece_on(rsq) != rook; ++rsq) {}
-        else if (t >= 'A' && t <= 'H')
-            rsq = make_square(File(t - 'A'), relative_rank(c, RANK_1));
-        else
-            continue;
-
-        set_castling_right(c, rsq);
-    }
-
     st->epSquare = SQ_NONE;
-    unsigned char col, row;
-    if (((ss >> col) && (col >= 'a' && col <= 'h')) && ((ss >> row) && (row == '3' || row == '6'))) {
-        st->epSquare = make_square(File(col - 'a'), Rank(row - '1'));
-
-        const Color them = ~sideToMove;
-        if (!(attackers_to(st->epSquare) & pieces(sideToMove, PAWN))
-            || !(pieces(them, PAWN) & (st->epSquare + pawn_push(them)))
-            || (pieces() & (square_bb(st->epSquare) | (st->epSquare + pawn_push(sideToMove)))))
-            st->epSquare = SQ_NONE;
+    std::string epStr;
+    if (ss >> epStr && epStr != "-") {
+        const char expectedRow = (sideToMove == WHITE) ? '6' : '3';
+        if (epStr.size() == 2 && epStr[0] >= 'a' && epStr[0] <= 'h' && epStr[1] == expectedRow) {
+            st->epSquare     = make_square(File(epStr[0] - 'a'), Rank(epStr[1] - '1'));
+            const Color them = ~sideToMove;
+            if (!(attackers_to(st->epSquare) & pieces(sideToMove, PAWN))
+                || !(pieces(them, PAWN) & (st->epSquare + pawn_push(them)))
+                || (pieces() & (square_bb(st->epSquare) | (st->epSquare + pawn_push(sideToMove)))))
+                st->epSquare = SQ_NONE;
+        }
     }
 
     int halfmove = 0, fullmove = 1;
-    ss >> std::skipws >> halfmove >> fullmove;
-    if (ss.fail()) {
+    if (ss >> halfmove) {
+        halfmove = std::max(0, halfmove);
+        if (ss >> fullmove)
+            fullmove = std::clamp(fullmove, 1, 1000000);
+        else
+            fullmove = 1;
+    } else {
         halfmove = 0;
-        fullmove = 1;
     }
     st->rule50 = halfmove;
-    gamePly    = std::max(2 * (fullmove - 1), 0) + (sideToMove == BLACK);
+    gamePly    = 2 * (fullmove - 1) + (sideToMove == BLACK);
 
     set_state();
-    assert(pos_is_ok());
+    if (!pos_is_ok())
+        throw std::runtime_error("invalid FEN: illegal position");
     return *this;
 }
 
@@ -342,6 +429,9 @@ bool Position::pseudo_legal(Move m) const {
 
     if (type_of(m) != NORMAL)
         return MoveList<LEGAL>(*this).contains(m);
+
+    if (int(m) & (3 << 12))
+        return false;
 
     if (pc == NO_PIECE || color_of(pc) != us)
         return false;
@@ -635,10 +725,11 @@ void Position::do_null_move(StateInfo& newSt) {
     assert(!checkers());
     assert(&newSt != st);
 
-    newSt          = *st;
-    newSt.previous = st;
+    newSt               = *st;
+    newSt.previous      = st;
+    newSt.capturedPiece = NO_PIECE;
     newSt.dirty.clear();
-    st             = &newSt;
+    st                  = &newSt;
 
     if (st->epSquare != SQ_NONE) {
         st->key ^= Zobrist::EN_PASSANT[file_of(st->epSquare)];
@@ -776,6 +867,29 @@ bool Position::is_draw(int ply) const {
     return st->repetition && st->repetition < ply;
 }
 
+bool Position::upcoming_repetition(int ply) const {
+    const int end = std::min(st->rule50, st->pliesFromNull);
+    if (end < 3)
+        return false;
+    const StateInfo* s     = st->previous;
+    Key              other = st->repetitionKey ^ s->repetitionKey ^ Zobrist::SIDE;   // what the opponent's moves changed
+    for (int i = 3; i <= end; i += 2) {
+        s = s->previous;
+        other ^= s->repetitionKey ^ s->previous->repetitionKey ^ Zobrist::SIDE;
+        s = s->previous;
+        if (other)
+            continue;
+        const Key k = st->repetitionKey ^ s->repetitionKey;
+        int       j = cuckoo1(k);
+        if (CuckooKey[j] != k && CuckooKey[j = cuckoo2(k)] != k)
+            continue;
+        const Square a = Square(CuckooSquares[j] & 63), b = Square(CuckooSquares[j] >> 6);
+        if (!((BETWEEN_BB[a][b] ^ b) & pieces()) && (ply > i || s->repetition))
+            return true;
+    }
+    return false;
+}
+
 bool Position::has_repeated() const {
     const StateInfo* stc = st;
     int              end = std::min(st->rule50, st->pliesFromNull);
@@ -850,10 +964,13 @@ Key Position::compute_non_pawn_key(Color c) const {
 }
 
 bool Position::pos_is_ok() const {
+    if (count<KING>(WHITE) != 1 || count<KING>(BLACK) != 1)
+        return false;
+
     if (piece_on(king_square(WHITE)) != W_KING || piece_on(king_square(BLACK)) != B_KING)
         return false;
 
-    if (count<KING>(WHITE) != 1 || count<KING>(BLACK) != 1)
+    if (st->epSquare != SQ_NONE && rank_of(st->epSquare) != relative_rank(sideToMove, RANK_6))
         return false;
 
     if (attackers_to(king_square(~sideToMove)) & pieces(sideToMove))
@@ -903,6 +1020,54 @@ void Position::clone_into(Position& dst, std::vector<StateInfo>& storage) const 
     dst.sideToMove = sideToMove;
     dst.gamePly    = gamePly;
     dst.st         = storage.empty() ? nullptr : &storage.back();
+}
+
+Position::CompactPos Position::to_compact() const {
+    CompactPos cp{};
+    for (int pt = PAWN; pt <= KING; ++pt)
+        cp.byType[pt - PAWN] = byTypeBB[pt];
+    cp.whiteBB           = byColorBB[WHITE];
+    cp.stm               = uint8_t(sideToMove);
+    cp.castlingRights    = uint8_t(st->castlingRights);
+    cp.epSquare          = uint8_t(st->epSquare);
+    cp.chess960          = uint8_t(chess960 ? 1 : 0);
+    cp.castlingRookSq[0] = (st->castlingRights & WHITE_OO)  ? uint8_t(castlingRookSquare[WHITE_OO])  : 0;
+    cp.castlingRookSq[1] = (st->castlingRights & WHITE_OOO) ? uint8_t(castlingRookSquare[WHITE_OOO]) : 0;
+    cp.castlingRookSq[2] = (st->castlingRights & BLACK_OO)  ? uint8_t(castlingRookSquare[BLACK_OO])  : 0;
+    cp.castlingRookSq[3] = (st->castlingRights & BLACK_OOO) ? uint8_t(castlingRookSquare[BLACK_OOO]) : 0;
+    return cp;
+}
+
+void Position::from_compact(const CompactPos& cp, StateInfo* si) {
+    clear_fields();
+    st       = si;
+    *st      = StateInfo{};
+    chess960 = (cp.chess960 != 0);
+
+    for (int pt = PAWN; pt <= KING; ++pt) {
+        Bitboard b = cp.byType[pt - PAWN];
+        while (b) {
+            const Square s = pop_lsb(b);
+            const Color  c = (cp.whiteBB & square_bb(s)) ? WHITE : BLACK;
+            put_piece(make_piece(c, PieceType(pt)), s);
+        }
+    }
+
+    sideToMove = Color(cp.stm);
+    if (cp.castlingRights & WHITE_OO)
+        set_castling_right(WHITE, Square(cp.castlingRookSq[0]));
+    if (cp.castlingRights & WHITE_OOO)
+        set_castling_right(WHITE, Square(cp.castlingRookSq[1]));
+    if (cp.castlingRights & BLACK_OO)
+        set_castling_right(BLACK, Square(cp.castlingRookSq[2]));
+    if (cp.castlingRights & BLACK_OOO)
+        set_castling_right(BLACK, Square(cp.castlingRookSq[3]));
+
+    st->epSquare = Square(cp.epSquare);
+    st->rule50   = 0;
+    gamePly      = (sideToMove == BLACK);
+    set_state();
+    assert(pos_is_ok());
 }
 
 std::ostream& operator<<(std::ostream& os, const Position& pos) {

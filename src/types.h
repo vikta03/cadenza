@@ -15,8 +15,9 @@ namespace boring {
 using Bitboard = uint64_t;
 using Key      = uint64_t;
 
-// Maximum legal moves in any chess position is 218; 256 leaves safe headroom.
-constexpr int MAX_MOVES = 256;
+// Standard chess needs 218, but custom FENs may hold any number of queens. 512 covers every board
+// Position::set accepts: by piece and square counting no such board exceeds 482 pseudo-legal moves.
+constexpr int MAX_MOVES = 512;
 constexpr int MAX_PLY   = 246;
 
 // ------------------------------------------------------------------ colors
@@ -166,18 +167,21 @@ constexpr Value VALUE_MATE     = 32000;
 constexpr Value VALUE_MATE_IN_MAX_PLY  = VALUE_MATE - MAX_PLY;
 constexpr Value VALUE_MATED_IN_MAX_PLY = -VALUE_MATE_IN_MAX_PLY;
 
+constexpr Value VALUE_TB                 = VALUE_MATE_IN_MAX_PLY - 1;
+constexpr Value VALUE_TB_WIN_IN_MAX_PLY  = VALUE_TB - MAX_PLY;
+constexpr Value VALUE_TB_LOSS_IN_MAX_PLY = -VALUE_TB_WIN_IN_MAX_PLY;
+
 constexpr Value mate_in(int ply)  { return VALUE_MATE - ply; }
 constexpr Value mated_in(int ply) { return -VALUE_MATE + ply; }
 
-constexpr bool is_win(Value v)      { return v >= VALUE_MATE_IN_MAX_PLY && v <= VALUE_MATE; }
-constexpr bool is_loss(Value v)     { return v <= VALUE_MATED_IN_MAX_PLY && v >= -VALUE_MATE; }
-constexpr bool is_decisive(Value v) { return is_win(v) || is_loss(v); }
+constexpr bool is_mate_win(Value v)  { return v >= VALUE_MATE_IN_MAX_PLY && v <= VALUE_MATE; }
+constexpr bool is_mate_loss(Value v) { return v <= VALUE_MATED_IN_MAX_PLY && v >= -VALUE_MATE; }
+constexpr bool is_win(Value v)       { return v >= VALUE_TB_WIN_IN_MAX_PLY && v <= VALUE_MATE; }
+constexpr bool is_loss(Value v)      { return v <= VALUE_TB_LOSS_IN_MAX_PLY && v >= -VALUE_MATE; }
+constexpr bool is_decisive(Value v)  { return is_win(v) || is_loss(v); }
 
 // Material scalars for SEE, MVV-LVA, and non-pawn material checks.
 constexpr Value SEE_PIECE_VALUE[PIECE_TYPE_NB] = {0, 100, 350, 370, 550, 1100, 0, 0};
-
-// Game phase (0..24) used as Wide192's metadata input #1.
-constexpr int PHASE_VALUE[PIECE_TYPE_NB] = {0, 0, 1, 1, 2, 4, 0, 0};
 
 // -------------------------------------------------------------------- moves
 

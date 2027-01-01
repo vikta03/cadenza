@@ -4,3 +4,13 @@ cadenza.exe
 *.o
 *.fgn2
 release-assets/
+build/
+dist/
+models/*.c6
+models/*.c6p
+training/bin/
+training/sf_lib/
+training/*.so
+training/sf_pred.inc
+training/training_data_loader_structs.h
+__pycache__/

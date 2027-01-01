@@ -4,10 +4,10 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
-#include <iostream>
 
 #include "movegen.h"
 #include "syzygy/tbprobe.h"
+#include "uci.h"
 
 namespace boring::Syzygy {
 
@@ -21,7 +21,7 @@ namespace {
 bool                  g_loaded = false;
 std::atomic<uint64_t> g_hits{0};
 
-constexpr Value TB_KNOWN_WIN = Value(VALUE_MATE_IN_MAX_PLY - 200);
+constexpr Value TB_KNOWN_WIN = VALUE_TB;
 
 inline unsigned ep_sq(const Position& pos) {
     return pos.ep_square() == SQ_NONE ? 0u : unsigned(pos.ep_square());
@@ -67,15 +67,14 @@ void configure(const std::string& path) {
     const bool ok = tb_init(path.c_str());
     if (!ok || TB_LARGEST == 0) {
         tb_init("");
-        std::cout << "info string syzygy: no usable tables found in " << path
-                  << "; probing disabled" << std::endl;
+        UCI::send("info string syzygy: no usable tables found in " + path + "; probing disabled");
         return;
     }
 
     g_loaded = true;
     Path     = path;
-    std::cout << "info string syzygy: loaded up to " << TB_LARGEST << "-piece tables from "
-              << path << std::endl;
+    UCI::send("info string syzygy: loaded up to " + std::to_string(TB_LARGEST)
+              + "-piece tables from " + path);
 }
 
 bool is_loaded() { return g_loaded; }
@@ -83,7 +82,7 @@ bool is_loaded() { return g_loaded; }
 bool eligible(const Position& pos) {
     if (!g_loaded || ProbeLimit <= 0 || pos.can_castle(ANY_CASTLING))
         return false;
-    return popcount(pos.pieces()) <= std::min<unsigned>(TB_LARGEST, unsigned(ProbeLimit));
+    return unsigned(popcount(pos.pieces())) <= std::min<unsigned>(TB_LARGEST, unsigned(ProbeLimit));
 }
 
 void     reset_hits() { g_hits.store(0, std::memory_order_relaxed); }
@@ -118,19 +117,13 @@ bool root(Position& pos, const std::vector<Move>& allowed, RootResult& result) {
     if (!eligible(pos) || allowed.empty())
         return false;
 
-    TbRootMoves results{};
-    bool        ok = tb_probe_root_dtz(
+    const unsigned rule50 = unsigned(std::clamp(pos.rule50_count(), 0, 100));
+    TbRootMoves    results{};
+    const bool     ok = tb_probe_root_dtz(
         pos.pieces(WHITE), pos.pieces(BLACK), pos.pieces(KING), pos.pieces(QUEEN),
         pos.pieces(ROOK), pos.pieces(BISHOP), pos.pieces(KNIGHT), pos.pieces(PAWN),
-        pos.rule50_count(), 0, ep_sq(pos), pos.side_to_move() == WHITE,
+        rule50, 0, ep_sq(pos), pos.side_to_move() == WHITE,
         /*hasRepeated=*/true, /*useRule50=*/Rule50, &results);
-    if (!ok) {
-        ok = tb_probe_root_wdl(
-            pos.pieces(WHITE), pos.pieces(BLACK), pos.pieces(KING), pos.pieces(QUEEN),
-            pos.pieces(ROOK), pos.pieces(BISHOP), pos.pieces(KNIGHT), pos.pieces(PAWN),
-            pos.rule50_count(), 0, ep_sq(pos), pos.side_to_move() == WHITE,
-            /*useRule50=*/Rule50, &results);
-    }
     if (!ok)
         return false;
 
@@ -170,16 +163,17 @@ bool root(Position& pos, const std::vector<Move>& allowed, RootResult& result) {
             return true;
         }
 
+        const int bound = Rule50 ? 900 : 0;
         if (rank > bestRank) {
             bestRank       = rank;
             result.move    = m;
             result.rank    = rank;
-            result.outcome = rank > 900 ? 1 : (rank < -900 ? -1 : 0);
+            result.outcome = rank > bound ? 1 : (rank < -bound ? -1 : 0);
             result.value   = wdl_to_value(result.outcome, 0);
         }
     }
 
-    if (result.move == MOVE_NONE || std::abs(bestRank) == 900)
+    if (result.move == MOVE_NONE || (Rule50 && std::abs(bestRank) == 900))
         return false;
 
     g_hits.fetch_add(1, std::memory_order_relaxed);

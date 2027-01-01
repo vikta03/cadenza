@@ -1,28 +1,37 @@
-// FORGE v2 — clean single-thread chess engine (GPL-3.0-or-later).
+// Cadenza 6 — UCI chess engine (GPL-3.0-or-later).
 // main.cpp — CLI entry point: UCI mode, bench, perft, and verification self-test.
 
+#include <algorithm>
 #include <chrono>
 #include <deque>
 #include <filesystem>
+#include <cmath>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "bitboard.h"
+#include "fortress.h"
+#include "fortress_oracle.h"
 #include "movegen.h"
-#include "nnue_v2.h"
+#include "c6_eval.h"
 #include "position.h"
 #include "search.h"
 #include "tt.h"
 #include "uci.h"
+
+#ifndef CADENZA_ID_NAME
+#define CADENZA_ID_NAME "Cadenza 6.0-dev"
+#endif
 
 using namespace boring;
 
 namespace {
 
 uint64_t perft(Position& pos, int depth) {
-    if (depth == 0)
+    if (depth <= 0)
         return 1;
     MoveList<LEGAL> list(pos);
     if (depth == 1)
@@ -37,37 +46,31 @@ uint64_t perft(Position& pos, int depth) {
     return nodes;
 }
 
-// Recursively verifies that incremental AccumStack matches evaluate_full()
-// on every legal move, including captures, promotions, castling, EP, and null moves.
-uint64_t check_accum_tree(Position& pos, NNUEv2::ActiveStack& accum, int depth) {
-    const Value inc  = accum.evaluate(pos);
-    const Value full = NNUEv2::evaluate_full_global(pos);
-    if (inc != full)
-        throw std::runtime_error("Accumulator mismatch on " + pos.fen() + ": inc="
-                                 + std::to_string(inc) + " full=" + std::to_string(full));
-
-    uint64_t checked = 1;
+// On every legal line of `depth` moves (captures, promotions, castling, en passant, passes): the evaluation that is updated move by
+// move must equal the slow one that is worked out from the board. With `lazy`, only the last positions are evaluated, so that the
+// update has to cross several moves at once.
+uint64_t check_eval_tree(Position& pos, C6::Stack& stack, int depth, bool lazy) {
+    const auto check = [&] {
+        const Value fast = stack.evaluate(pos), slow = C6::Stack::from_scratch(pos);
+        if (fast != slow)
+            throw std::runtime_error("evaluation mismatch on " + pos.fen() + ": fast " + std::to_string(fast) + ", slow "
+                                     + std::to_string(slow));
+        return uint64_t(1);
+    };
+    uint64_t checked = !lazy || depth == 0 ? check() : 0;
     if (depth == 0)
         return checked;
-
     StateInfo st;
     if (!pos.checkers()) {
         pos.do_null_move(st);
-        accum.push_null();
-        const Value ni = accum.evaluate(pos);
-        const Value nf = NNUEv2::evaluate_full_global(pos);
-        if (ni != nf)
-            throw std::runtime_error("Null-move accumulator mismatch on " + pos.fen());
-        accum.pop();
+        checked += check();
         pos.undo_null_move();
-        ++checked;
     }
-
     for (const ExtMove& m : MoveList<LEGAL>(pos)) {
         pos.do_move(Move(m), st);
-        accum.push(pos);
-        checked += check_accum_tree(pos, accum, depth - 1);
-        accum.pop();
+        stack.push(pos);
+        checked += check_eval_tree(pos, stack, depth - 1, lazy);
+        stack.pop();
         pos.undo_move(Move(m));
     }
     return checked;
@@ -100,25 +103,28 @@ bool run_selftest() {
     }
     std::cout << "PASS perft suite (5 positions)\n";
 
-    // Incremental Wide192 accumulator exactness across rich positions (castling, EP, promos, checks).
-    const char* accumFens[] = {
+    // The quick evaluation against the slow one: castling, en passant, promotions, checks, kings crossing the middle files, few men.
+    const char* evalFens[] = {
         StartFEN.c_str(),
         "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
         "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1",
         "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
         "rnbqkbnr/ppp1p1pp/8/3pPp2/8/8/PPPP1PPP/RNBQKBNR w KQkq d6 0 3",
+        "r2q1r2/pp1k1ppp/2n2n2/3p4/3P4/2N2N2/PP1K1PPP/R2Q1R2 b - - 0 1",
+        "8/1P2k3/8/8/8/8/4K1p1/8 w - - 0 1",
     };
-
     uint64_t totalChecked = 0;
-    for (const char* fen : accumFens) {
-        Position            pos;
-        StateInfo           st;
-        NNUEv2::ActiveStack accum(&NNUEv2::weights());
-        pos.set(fen, &st);
-        accum.reset(pos);
-        totalChecked += check_accum_tree(pos, accum, 2);
-    }
-    std::cout << "PASS incremental NNUEv2 exactness (" << totalChecked << " positions checked)\n";
+    auto     stack        = std::make_unique<C6::Stack>();
+    for (const char* fen : evalFens)
+        for (bool lazy : {false, true}) {
+            Position  pos;
+            StateInfo st;
+            pos.set(fen, &st);
+            stack->reset(pos);
+            totalChecked += check_eval_tree(pos, *stack, 2, lazy);
+        }
+    std::cout << "PASS incremental NNUE exactness (" << totalChecked << " positions checked, net " << C6::name() << ", "
+              << C6::layout() << ")\n";
 
     // Mate-in-1 and stalemate sanity checks.
     {
@@ -145,6 +151,38 @@ bool run_selftest() {
         }
     }
     std::cout << "PASS tactical & terminal sanity checks\n";
+
+    // Tablebase wins for the queen that the old rook-barrier rule certified as draws.
+    for (const char* fen : {"8/8/2pk4/3r4/1K5Q/8/8/8 w - - 0 1", "8/8/1pk5/2r5/5Q2/4K3/8/8 w - - 0 1",
+                            "8/6p1/5kp1/7r/1Q6/8/3K4/8 w - - 0 1"}) {
+        Position  pos;
+        StateInfo st;
+        pos.set(fen, &st);
+        if (FortressOracle::analyze(pos, WHITE).verdict == FortressOracle::Verdict::ProvenFortress) {
+            std::cerr << "FAIL false fortress proof on " << fen << std::endl;
+            return false;
+        }
+    }
+    {
+        Position  pos;
+        StateInfo st;
+        pos.set("8/8/8/8/8/4N3/3N4/K1k5 w - - 0 1", &st);  // Nb3#
+        if (Fortress::knn_v_k_safe(pos, WHITE)) {
+            std::cerr << "FAIL two-knights rule accepts a mate in 1\n";
+            return false;
+        }
+    }
+    std::cout << "PASS no false fortress proofs on known wins\n";
+    {
+        Position  pos;
+        StateInfo st;
+        pos.set("QQQQQQbk/Q4Qrb/Q5QQ/Q6Q/Q6Q/Q6Q/Q6Q/KQQQQQQQ w - - 0 1", &st);
+        if (MoveList<LEGAL>(pos).size() != 263) {
+            std::cerr << "FAIL 263-move custom board\n";
+            return false;
+        }
+    }
+    std::cout << "PASS crowded custom board\n";
     return true;
 }
 
@@ -193,9 +231,10 @@ int main(int argc, char* argv[]) {
         std::string model;
 
         if (argc > 1 && (std::string(argv[1]) == "--help" || std::string(argv[1]) == "--version")) {
-            std::cout << "Cadenza 4.2 (Embedded NNUE-1280PW 32KB + Lazy SMP + Syzygy UCI chess engine)\n"
+            std::cout << CADENZA_ID_NAME
+                      << " (NNUE: king placement + threats + pawn pairs, 2x768; Lazy SMP; Syzygy; UCI chess engine)\n"
                       << "Author: Sserwanja Remmy Victor (Uganda)\n"
-                      << "Usage: cadenza [--model MODEL.fgn2] [selftest|bench [DEPTH [THREADS]]|perft DEPTH [FEN]]\n";
+                      << "Usage: cadenza [--net FILE] [selftest | bench [DEPTH [THREADS]] | perft DEPTH [FEN] | pack-net OUTPUT]\n";
             return 0;
         }
 
@@ -205,58 +244,38 @@ int main(int argc, char* argv[]) {
                 throw std::runtime_error("--model requires a file path");
             model  = argv[2];
             argIdx = 3;
-            if (!NNUEv2::load_model(model, err))
-                throw std::runtime_error(model + ": " + err);
-        } else if (NNUEv2::has_embedded()) {
-            if (!NNUEv2::load_embedded(err))
-                throw std::runtime_error("embedded net: " + err);
+        } else if (C6::has_embedded()) {
+            model = "<embedded>";
         } else {
-            std::filesystem::path exeDir;
-#if defined(__linux__)
-            std::error_code ec;
-            auto            exe = std::filesystem::read_symlink("/proc/self/exe", ec);
-            exeDir              = ec ? std::filesystem::current_path() : exe.parent_path();
-#else
-            std::error_code ec;
-            auto            exe = std::filesystem::weakly_canonical(argv[0], ec);
-            exeDir              = ec ? std::filesystem::current_path() : exe.parent_path();
-#endif
-            const std::filesystem::path candidates[] = {
-                exeDir / "cadenza40.fgn2",
-                exeDir / "models/cadenza40.fgn2",
-                exeDir.parent_path() / "models/cadenza40.fgn2",
-                std::filesystem::path("cadenza40.fgn2"),
-                std::filesystem::path("models/cadenza40.fgn2"),
-            };
-            for (const auto& c : candidates) {
-                if (std::filesystem::exists(c)) {
-                    model = c.string();
-                    break;
-                }
-            }
-            if (model.empty())
-                model = (exeDir / "cadenza40.fgn2").string();
-            if (!NNUEv2::load_model(model, err))
-                throw std::runtime_error(model + ": " + err);
+            throw std::runtime_error("this build has no network inside: start it with --net FILE");
         }
-
         Bitboards::init();
         Position::init();
+        if (!C6::load(model, err))
+            throw std::runtime_error(model + ": " + err);
         Search::init();
         TT.resize(UCI::DEFAULT_HASH_MB);
 
         if (argIdx < argc) {
             const std::string cmd = argv[argIdx];
+            if (cmd == "pack-net") {  // turns a training net into the compact file that is built into the engine
+                if (argIdx + 1 >= argc || !C6::save(argv[argIdx + 1], err))
+                    throw std::runtime_error(err.empty() ? "pack-net requires an output file" : err);
+                std::cout << "packed " << C6::name() << " (" << C6::layout() << ") into " << argv[argIdx + 1] << std::endl;
+                return 0;
+            }
             if (cmd == "selftest")
                 return run_selftest() ? 0 : 1;
             if (cmd == "bench") {
-                const int depth = (argIdx + 1 < argc) ? std::stoi(argv[argIdx + 1]) : 12;
+                const int depth = (argIdx + 1 < argc)
+                                    ? std::clamp(std::stoi(argv[argIdx + 1]), 1, MAX_PLY)
+                                    : 12;
                 if (argIdx + 2 < argc)
-                    Search::set_threads(std::stoi(argv[argIdx + 2]));
+                    Search::set_threads(std::clamp(std::stoi(argv[argIdx + 2]), 1, 256));
                 return run_bench(depth);
             }
             if (cmd == "perft") {
-                const int depth = (argIdx + 1 < argc) ? std::stoi(argv[argIdx + 1]) : 4;
+                const int depth = (argIdx + 1 < argc) ? std::max(0, std::stoi(argv[argIdx + 1])) : 4;
                 Position  pos;
                 StateInfo st;
                 pos.set((argIdx + 2 < argc) ? argv[argIdx + 2] : StartFEN, &st);
@@ -270,7 +289,7 @@ int main(int argc, char* argv[]) {
         return 0;
     } catch (const std::exception& e) {
         Search::stop();
-        std::cerr << "FORGE v2 error: " << e.what() << std::endl;
+        std::cerr << "Cadenza error: " << e.what() << std::endl;
         return 2;
     }
 }
